@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:janus_wallet/src/rust/api/app_mode.dart';
 
 /// Centralized design tokens governing colors, spacing, typography,

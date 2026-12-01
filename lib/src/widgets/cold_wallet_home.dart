@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../utils/design_tokens.dart';
 import 'common/localized_text.dart';
 import 'settings_screen.dart';

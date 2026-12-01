@@ -17,6 +17,8 @@ language-selection-title = Choose Language
 language-option-system = System Language
 language-option-en = English
 language-option-zh = 简体中文
+# The name of this locale itself: resolves to whichever language is in effect.
+language-current = English
 settings-title = Settings
 settings-change-language = Change Language
 settings-reset-wallet-mode = Reset Wallet Mode

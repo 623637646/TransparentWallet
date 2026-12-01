@@ -1,18 +1,14 @@
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../rust/api/app_mode.dart';
-import '../rust/api/localization.dart';
-import '../rust/utils/never.dart';
 import '../utils/app_context.dart';
 import '../utils/design_tokens.dart';
 import '../utils/logger.dart';
 import 'common/language_selection_bottom_sheet.dart';
 import 'common/localized_text.dart';
-import 'common/rust_stream_builder.dart';
 
 /// First-run carousel shown while the app mode is [AppMode.init]. The last
 /// page lets the user pick Cold or Hot Wallet, which switches the whole app.
@@ -87,12 +83,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   _buildSlide(
                     pageIndex: 1,
                     icon: Icons.ac_unit_outlined,
+                    animation: OnboardingIconAnimation.coldSpin,
                     titleKey: 'onboarding-title-cold',
                     bodyKey: 'onboarding-body-cold',
                   ),
                   _buildSlide(
                     pageIndex: 2,
                     icon: Icons.local_fire_department_outlined,
+                    animation: OnboardingIconAnimation.hotPulse,
                     titleKey: 'onboarding-title-hot',
                     bodyKey: 'onboarding-body-hot',
                   ),
@@ -228,6 +226,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   Widget _buildSlide({
     required int pageIndex,
     required IconData icon,
+    OnboardingIconAnimation animation = OnboardingIconAnimation.none,
     required String titleKey,
     required String bodyKey,
   }) {
@@ -240,7 +239,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               OnboardingAnimatedIcon(
-                pageIndex: pageIndex,
+                animation: animation,
                 isActive: _currentPage == pageIndex,
                 icon: icon,
               ),
@@ -267,82 +266,67 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     );
   }
 
-  /// Label for the language chip. For "system" it mirrors Rust's negotiation
-  /// (first `zh*`/`en*` locale wins, default English).
-  String _getActiveLanguageName(Language? selectedLang) {
-    if (selectedLang == Language.chinese) {
-      return '简体中文';
-    } else if (selectedLang == Language.english) {
-      return 'English';
-    } else {
-      final systemLocales = PlatformDispatcher.instance.locales;
-      for (final locale in systemLocales) {
-        final code = locale.languageCode.toLowerCase();
-        if (code.startsWith('zh')) {
-          return '简体中文';
-        } else if (code.startsWith('en')) {
-          return 'English';
-        }
-      }
-      return 'English';
-    }
-  }
-
-  /// Top-right chip showing the active language; opens the language sheet.
+  /// Top-right chip showing the language in effect; opens the language sheet.
+  ///
+  /// The name is the `language-current` message, which every locale defines as
+  /// its own name: whatever Rust resolves the text in, the chip names it, so the
+  /// negotiation is never duplicated here.
   Widget _buildLanguageButton(BuildContext context) {
     final tokens = DesignTheme.of(context);
 
-    Widget buildButton(Language? selectedLang) {
-      final activeLanguageName = _getActiveLanguageName(selectedLang);
-      return InkWell(
-        onTap: () => LanguageSelectionBottomSheet.show(context),
-        borderRadius: DesignTokens.rounded.pill,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 8.0),
-          decoration: BoxDecoration(
-            color: tokens.colors.surfaceChipTranslucent,
-            borderRadius: DesignTokens.rounded.pill,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.language_outlined,
-                size: 16.0,
+    return InkWell(
+      onTap: () => LanguageSelectionBottomSheet.show(context),
+      borderRadius: DesignTokens.rounded.pill,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 8.0),
+        decoration: BoxDecoration(
+          color: tokens.colors.surfaceChipTranslucent,
+          borderRadius: DesignTokens.rounded.pill,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.language_outlined,
+              size: 16.0,
+              color: tokens.colors.inkMuted80,
+            ),
+            const SizedBox(width: 6.0),
+            LocalizedText(
+              'language-current',
+              style: DesignTokens.typography.captionStrong.copyWith(
                 color: tokens.colors.inkMuted80,
               ),
-              const SizedBox(width: 6.0),
-              Text(
-                activeLanguageName,
-                style: DesignTokens.typography.captionStrong.copyWith(
-                  color: tokens.colors.inkMuted80,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
-      );
-    }
-
-    return RustStreamBuilder<Language?, BridgeNever>(
-      subscriptionBuilder: (rustContext, onNext, onTermination) => rustContext
-          .languageStream(onNext: onNext, onTermination: onTermination),
-      loadingBuilder: (context) => buildButton(null),
-      builder: (context, selectedLang) => buildButton(selectedLang),
+      ),
     );
   }
 }
 
-/// Circular icon badge; pages 1 (cold: slow spin + breathe) and 2 (hot:
-/// pulsing ring) animate while [isActive], the others are static.
+/// How an [OnboardingAnimatedIcon] moves while its page is shown. Each slide
+/// names its own, so reordering the pages cannot mismatch them.
+enum OnboardingIconAnimation {
+  /// Static badge.
+  none,
+
+  /// Cold wallet: one slow turn while gently breathing.
+  coldSpin,
+
+  /// Hot wallet: a ring pulsing outwards.
+  hotPulse,
+}
+
+/// Circular icon badge that plays its [animation] while [isActive].
 class OnboardingAnimatedIcon extends StatefulWidget {
-  final int pageIndex;
+  final OnboardingIconAnimation animation;
   final bool isActive;
   final IconData icon;
 
   const OnboardingAnimatedIcon({
     super.key,
-    required this.pageIndex,
+    required this.animation,
     required this.isActive,
     required this.icon,
   });
@@ -355,24 +339,24 @@ class _OnboardingAnimatedIconState extends State<OnboardingAnimatedIcon>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
 
-  bool _hasAnimation(int index) => index == 1 || index == 2;
+  bool get _hasAnimation => widget.animation != OnboardingIconAnimation.none;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(vsync: this, duration: _getDuration());
-    if (widget.isActive && _hasAnimation(widget.pageIndex)) {
+    if (widget.isActive && _hasAnimation) {
       _controller.repeat();
     }
   }
 
   Duration _getDuration() {
-    switch (widget.pageIndex) {
-      case 1:
-        return const Duration(milliseconds: 12000); // cold: one slow turn
-      case 2:
-        return const Duration(milliseconds: 2000); // hot: one pulse
-      default:
+    switch (widget.animation) {
+      case OnboardingIconAnimation.coldSpin:
+        return const Duration(milliseconds: 12000); // one slow turn
+      case OnboardingIconAnimation.hotPulse:
+        return const Duration(milliseconds: 2000); // one pulse
+      case OnboardingIconAnimation.none:
         return const Duration(seconds: 2);
     }
   }
@@ -381,7 +365,7 @@ class _OnboardingAnimatedIconState extends State<OnboardingAnimatedIcon>
   void didUpdateWidget(covariant OnboardingAnimatedIcon oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.isActive != oldWidget.isActive) {
-      if (widget.isActive && _hasAnimation(widget.pageIndex)) {
+      if (widget.isActive && _hasAnimation) {
         _controller.repeat();
       } else {
         _controller.stop();
@@ -409,7 +393,7 @@ class _OnboardingAnimatedIconState extends State<OnboardingAnimatedIcon>
       child: Icon(widget.icon, size: 56, color: tokens.colors.ink),
     );
 
-    if (!_hasAnimation(widget.pageIndex)) {
+    if (!_hasAnimation) {
       return staticChild;
     }
 
@@ -417,15 +401,15 @@ class _OnboardingAnimatedIconState extends State<OnboardingAnimatedIcon>
       animation: _controller,
       builder: (context, child) {
         final double val = _controller.value;
-        switch (widget.pageIndex) {
-          case 1: // Cold Wallet: Slow rotation + breathing
+        switch (widget.animation) {
+          case OnboardingIconAnimation.coldSpin: // Slow rotation + breathing
             final double angle = val * 2 * math.pi;
             final double scale = 1.0 + math.sin(val * 4 * math.pi) * 0.03;
             return Transform.rotate(
               angle: angle,
               child: Transform.scale(scale: scale, child: child),
             );
-          case 2: // Hot Wallet: Pulsing shield (outer ring ripples)
+          case OnboardingIconAnimation.hotPulse: // Outer ring ripples
             final double pulseVal = val;
             final double pulseScale = 1.0 + pulseVal * 0.5;
             // Fade the ring through its color's alpha, not an `Opacity`
@@ -453,7 +437,7 @@ class _OnboardingAnimatedIconState extends State<OnboardingAnimatedIcon>
                 child!,
               ],
             );
-          default:
+          case OnboardingIconAnimation.none:
             return child!;
         }
       },

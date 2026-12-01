@@ -1,14 +1,26 @@
 import 'dart:async';
+import 'dart:ui';
+
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:janus_wallet/src/rust/api/context.dart';
 import 'package:janus_wallet/src/utils/logger.dart';
 import 'package:janus_wallet/src/utils/secure_storage.dart';
 import 'package:sqflite/sqflite.dart';
-import 'package:flutter/foundation.dart';
 
 /// FutureProvider that asynchronously initializes the application context.
 final appContextProvider = FutureProvider<Context>((ref) async {
-  return initAppContext();
+  final context = await initAppContext();
+
+  // Listen for system language changes for as long as this provider lives.
+  // A WidgetsBindingObserver is used instead of overwriting
+  // `PlatformDispatcher.instance.onLocaleChanged`, which would silently break
+  // Flutter's own locale handling (the binding installs its own callback).
+  final observer = _SystemLocaleObserver(context);
+  WidgetsBinding.instance.addObserver(observer);
+  ref.onDispose(() => WidgetsBinding.instance.removeObserver(observer));
+
+  return context;
 });
 
 /// Initializes the application context.
@@ -21,11 +33,12 @@ final appContextProvider = FutureProvider<Context>((ref) async {
 ///
 /// Returns the initialized [Context] instance.
 Future<Context> initAppContext() async {
-  final workingDir = await getDatabasesPath();
-  final secureStorageManager = SecureStorageManager();
-  final writer = secureStorageManager.writer();
-  final reader = secureStorageManager.reader();
-  final cleaner = secureStorageManager.cleaner();
+  try {
+    final workingDir = await getDatabasesPath();
+    final secureStorageManager = SecureStorageManager();
+    final writer = secureStorageManager.writer();
+    final reader = secureStorageManager.reader();
+    final cleaner = secureStorageManager.cleaner();
 
   final context = await initContext(
     workingDir: workingDir,
@@ -35,22 +48,34 @@ Future<Context> initAppContext() async {
     secureStorageCleaner: cleaner,
   );
 
-  // Set initial system languages
-  await _updateSystemLanguages(context);
-
-  // Listen for system language changes
-  PlatformDispatcher.instance.onLocaleChanged = () async {
+    // Set initial system languages
     await _updateSystemLanguages(context);
-  };
 
-  return context;
+    logger.i('App context initialized (workingDir: $workingDir)');
+    return context;
+  } catch (error, stackTrace) {
+    logger.e(
+      'Failed to initialize app context',
+      error: error,
+      stackTrace: stackTrace,
+    );
+    rethrow;
+  }
 }
 
-/// Updates the system languages in the Rust context.
-///
-/// Retrieves the current list of locales from Flutter's [PlatformDispatcher],
-/// formats them into a list of language tags (e.g., 'en-US' or 'zh'),
-/// and passes them to Rust for i18n matching.
+/// Forwards system locale changes to the Rust context.
+class _SystemLocaleObserver with WidgetsBindingObserver {
+  final Context _context;
+
+  _SystemLocaleObserver(this._context);
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    unawaited(_updateSystemLanguages(_context));
+  }
+}
+
+/// Sends the current system locales to Rust as BCP-47 tags (`en-US`, `zh`).
 Future<void> _updateSystemLanguages(Context context) async {
   final systemLocales = PlatformDispatcher.instance.locales;
   final languages = systemLocales.map((locale) {

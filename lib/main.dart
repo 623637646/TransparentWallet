@@ -7,6 +7,8 @@ import 'package:janus_wallet/src/utils/ffi_logging_handler.dart';
 import 'package:janus_wallet/src/widgets/my_app.dart';
 
 Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
   // Init flutter_rust_bridge
   await RustLib.init(handler: CustomLoggingHandler());
 

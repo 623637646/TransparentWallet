@@ -428,6 +428,8 @@ class _OnboardingAnimatedIconState extends State<OnboardingAnimatedIcon>
           case 2: // Hot Wallet: Pulsing shield (outer ring ripples)
             final double pulseVal = val;
             final double pulseScale = 1.0 + pulseVal * 0.5;
+            // Fade the ring through its color's alpha, not an `Opacity`
+            // widget: `Opacity` forces a saveLayer on every frame.
             final double pulseOpacity = (1.0 - pulseVal).clamp(0.0, 1.0);
             return Stack(
               alignment: Alignment.center,

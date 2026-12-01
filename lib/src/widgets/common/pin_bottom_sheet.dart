@@ -71,6 +71,10 @@ class _PinBottomSheetState extends ConsumerState<PinBottomSheet> {
   final List<int> _firstPin = [];
   final List<int> _oldPin = [];
   final List<int> _currentInput = [];
+
+  /// Fluent id of the error under the dots. Deliberately kept while the user
+  /// types the next attempt (key taps and backspace don't touch it), so the
+  /// reason stays readable; only a submit or a step change replaces it.
   String? _errorMessage;
   Map<String, String>? _errorArgs;
   bool _isProcessing = false;

@@ -104,7 +104,10 @@ class _PinBottomSheetState extends ConsumerState<PinBottomSheet> {
     setState(() {
       _isProcessing = true;
     });
-    ref.read(globalLoadingProvider.notifier).show();
+    // Capture the notifier before any `await`: the sheet may be popped (and this
+    // state disposed) before `finally` runs, but the overlay must still be hidden.
+    final loading = ref.read(globalLoadingProvider.notifier);
+    loading.show();
 
     try {
       switch (_step) {
@@ -133,12 +136,7 @@ class _PinBottomSheetState extends ConsumerState<PinBottomSheet> {
                   Navigator.of(context).pop(true);
                 }
               } else if (result is PinAttemptResult_Failed) {
-                setState(() {
-                  _errorMessage = 'pin-incorrect';
-                  _errorArgs = {'attempts': result.field0.toString()};
-                  _currentInput.clear();
-                  _step = PinStep.modifyEnterOld;
-                });
+                _onPinAttemptFailed(result, nextStep: PinStep.modifyEnterOld);
               }
             } else {
               await appContext.createPin(pin: _currentInput);
@@ -150,6 +148,7 @@ class _PinBottomSheetState extends ConsumerState<PinBottomSheet> {
           } else {
             setState(() {
               _errorMessage = 'pin-mismatch';
+              _errorArgs = null;
               _currentInput.clear();
               _step = PinStep.createEnterNew;
             });
@@ -169,11 +168,7 @@ class _PinBottomSheetState extends ConsumerState<PinBottomSheet> {
               _step = PinStep.createEnterNew;
             });
           } else if (result is PinAttemptResult_Failed) {
-            setState(() {
-              _errorMessage = 'pin-incorrect';
-              _errorArgs = {'attempts': result.field0.toString()};
-              _currentInput.clear();
-            });
+            _onPinAttemptFailed(result);
           }
           break;
 
@@ -186,30 +181,50 @@ class _PinBottomSheetState extends ConsumerState<PinBottomSheet> {
               Navigator.of(context).pop(true);
             }
           } else if (result is PinAttemptResult_Failed) {
-            setState(() {
-              _errorMessage = 'pin-incorrect';
-              _errorArgs = {'attempts': result.field0.toString()};
-              _currentInput.clear();
-            });
+            _onPinAttemptFailed(result);
           }
           break;
       }
-    } catch (e, s) {
+    } catch (error, stackTrace) {
       // A failure here is the operation going wrong — secure storage, the database — not a wrong
       // PIN. Reporting it as 'pin-incorrect' would send the user guessing again and could burn
       // the remaining attempts, which wipes the wallet.
-      logger.e('PIN operation failed', error: e, stackTrace: s);
-      setState(() {
-        _errorMessage = 'pin-operation-failed';
-        _errorArgs = null;
-        _currentInput.clear();
-      });
+      logger.e('PIN operation failed', error: error, stackTrace: stackTrace);
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'pin-operation-failed';
+          _errorArgs = null;
+          _currentInput.clear();
+        });
+      }
     } finally {
-      setState(() {
-        _isProcessing = false;
-      });
-      ref.read(globalLoadingProvider.notifier).hide();
+      loading.hide();
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
     }
+  }
+
+  /// Shows remaining attempts, or closes the sheet when the app is being wiped.
+  void _onPinAttemptFailed(
+    PinAttemptResult_Failed result, {
+    PinStep? nextStep,
+  }) {
+    if (!mounted) return;
+    if (result.field0 == 0) {
+      Navigator.of(context).pop(false);
+      return;
+    }
+    setState(() {
+      _errorMessage = 'pin-incorrect';
+      _errorArgs = {'attempts': result.field0.toString()};
+      _currentInput.clear();
+      if (nextStep != null) {
+        _step = nextStep;
+      }
+    });
   }
 
   String _getPromptKey() {
@@ -341,7 +356,7 @@ class _PinBottomSheetState extends ConsumerState<PinBottomSheet> {
                     _errorMessage!,
                     args: _errorArgs,
                     style: DesignTokens.typography.caption.copyWith(
-                      color: const Color(0xFFFF385C),
+                      color: tokens.colors.danger,
                       fontWeight: FontWeight.w500,
                     ),
                   )

@@ -3,7 +3,7 @@ use hkdf::Hkdf;
 use rkyv::{Archive, Deserialize, Serialize};
 use sha2::Sha256;
 use x25519_dalek::{EphemeralSecret, PublicKey, StaticSecret};
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 const DERIVATION_KEY: &[u8] = b"derivation_key";
 
@@ -21,18 +21,15 @@ pub(crate) fn encrypt(other_public_key: &[u8; KEY_LENGTH_32], plaintext: &[u8]) 
     let private_key = EphemeralSecret::random();
     let public_key = PublicKey::from(&private_key);
 
-    // generate shared secret, zeroized on drop
+    // generate shared secret (SharedSecret zeroizes itself on drop)
     let shared_secret = private_key.diffie_hellman(&other_public_key);
 
     // generate symmetric key
     let salt = generate_nonce();
-    let hk = Hkdf::<Sha256>::new(Some(&salt), shared_secret.as_bytes());
-    let mut key_bytes = [0u8; KEY_LENGTH_32];
-    hk.expand(DERIVATION_KEY, &mut key_bytes).unwrap();
+    let key_bytes = derive_symmetric_key(&salt, shared_secret.as_bytes());
 
     // encrypt symmetric
-    let encrypted_data = symmetric::encrypt(&key_bytes, plaintext);
-    key_bytes.zeroize();
+    let encrypted_data = symmetric::encrypt(key_bytes.as_ref(), plaintext);
 
     EncryptedData {
         salt,
@@ -47,22 +44,29 @@ pub(crate) fn decrypt(
 ) -> Option<Vec<u8>> {
     let public_key = PublicKey::from(encrypted_data.public_key);
 
-    // generate shared secret
+    // generate shared secret (StaticSecret / SharedSecret zeroize themselves on drop)
     let private_key = StaticSecret::from(*other_private_key);
 
     // shared secret is zeroized on drop
     let shared_secret = private_key.diffie_hellman(&public_key);
 
     // generate symmetric key
-    let hk = Hkdf::<Sha256>::new(Some(&encrypted_data.salt), shared_secret.as_bytes());
-    let mut key_bytes = [0u8; KEY_LENGTH_32];
-    hk.expand(DERIVATION_KEY, &mut key_bytes).unwrap();
+    let key_bytes = derive_symmetric_key(&encrypted_data.salt, shared_secret.as_bytes());
 
     // decrypt
-    let plaintext = symmetric::decrypt(&key_bytes, &encrypted_data.encrypted_data);
-    key_bytes.zeroize();
+    symmetric::decrypt(key_bytes.as_ref(), &encrypted_data.encrypted_data)
+}
 
-    plaintext
+/// HKDF-SHA256(salt, shared_secret) → 32-byte AES key, zeroized on drop.
+fn derive_symmetric_key(
+    salt: &[u8; KEY_LENGTH_16],
+    shared_secret: &[u8],
+) -> Zeroizing<[u8; KEY_LENGTH_32]> {
+    let hk = Hkdf::<Sha256>::new(Some(salt), shared_secret);
+    let mut key_bytes = Zeroizing::new([0u8; KEY_LENGTH_32]);
+    hk.expand(DERIVATION_KEY, key_bytes.as_mut())
+        .expect("32-byte HKDF output length is valid");
+    key_bytes
 }
 
 #[cfg(test)]

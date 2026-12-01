@@ -4,7 +4,7 @@ use crate::{
 };
 use rkyv::{Archive, Deserialize, Serialize};
 use x25519_dalek::{PublicKey, StaticSecret};
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 #[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
 #[rkyv(compare(PartialEq), derive(Debug))]
@@ -18,15 +18,15 @@ impl SecretContext {
     pub fn new(pin: &[u8], device_secret: &[u8]) -> Self {
         // generate pin key
         let salt = generate_nonce();
-        let mut derived_pin_key = derive_pin_key(pin, device_secret, &salt);
+        let derived_pin_key = derive_pin_key(pin, device_secret, &salt);
 
-        // generate public and private key, private key is zeroized on drop
+        // generate public and private key (StaticSecret zeroizes itself on drop)
         let private_key = StaticSecret::random();
         let public_key = PublicKey::from(&private_key);
 
         // encrypt private key
-        let encrypted_private_key = symmetric::encrypt(&derived_pin_key, private_key.as_bytes());
-        derived_pin_key.zeroize();
+        let encrypted_private_key =
+            symmetric::encrypt(derived_pin_key.as_ref(), private_key.as_bytes());
 
         SecretContext {
             salt,
@@ -35,44 +35,42 @@ impl SecretContext {
         }
     }
 
+    /// Decrypts the private key with the given PIN. Returns `None` when the PIN
+    /// (or device secret) is wrong. The returned buffer is zeroized on drop.
+    fn unlock_private_key(&self, pin: &[u8], device_secret: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        let derived_pin_key = derive_pin_key(pin, device_secret, &self.salt);
+        symmetric::decrypt(derived_pin_key.as_ref(), &self.encrypted_private_key)
+            .map(Zeroizing::new)
+    }
+
+    /// Re-locks the private key under `new_pin` with a fresh salt.
+    /// Returns `false` (and leaves `self` untouched) if `old_pin` is wrong.
     pub fn update_pin(&mut self, old_pin: &[u8], new_pin: &[u8], device_secret: &[u8]) -> bool {
-        let mut derived_pin_key = derive_pin_key(old_pin, device_secret, &self.salt);
+        let Some(private_key) = self.unlock_private_key(old_pin, device_secret) else {
+            return false;
+        };
 
-        // decrypt private key
-        let encrypted_private_key =
-            symmetric::decrypt(&derived_pin_key, &self.encrypted_private_key);
-        derived_pin_key.zeroize();
-        match encrypted_private_key {
-            Some(mut private_key) => {
-                // generate new pin key and salt
-                let new_salt = generate_nonce();
-                let mut new_derived_pin_key = derive_pin_key(new_pin, device_secret, &new_salt);
+        // generate new pin key and salt
+        let new_salt = generate_nonce();
+        let new_derived_pin_key = derive_pin_key(new_pin, device_secret, &new_salt);
 
-                // encrypt private key
-                let new_encrypted_private_key =
-                    symmetric::encrypt(&new_derived_pin_key, private_key.as_slice());
-                new_derived_pin_key.zeroize();
-                private_key.zeroize();
+        // encrypt private key
+        let new_encrypted_private_key =
+            symmetric::encrypt(new_derived_pin_key.as_ref(), private_key.as_slice());
 
-                // update
-                self.salt = new_salt;
-                self.encrypted_private_key = new_encrypted_private_key;
+        // update
+        self.salt = new_salt;
+        self.encrypted_private_key = new_encrypted_private_key;
 
-                true
-            }
-            None => false,
-        }
+        true
     }
 
+    /// `true` if `pin` + `device_secret` unlock the private key.
     pub fn verify_pin(&self, pin: &[u8], device_secret: &[u8]) -> bool {
-        let mut derived_pin_key = derive_pin_key(pin, device_secret, &self.salt);
-        let mut private_key = symmetric::decrypt(&derived_pin_key, &self.encrypted_private_key);
-        derived_pin_key.zeroize();
-        let result = private_key.is_some();
-        private_key.zeroize();
-        result
+        self.unlock_private_key(pin, device_secret).is_some()
     }
 
+    /// Serializes for persistence. Contains no plaintext secrets.
     pub fn to_bytes(&self) -> Vec<u8> {
         let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(self).unwrap();
         bytes.into_vec()
@@ -91,13 +89,9 @@ impl SecretContext {
     pub fn decrypt(&self, pin: &[u8], device_secret: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>> {
         let encrypted_data =
             rkyv::from_bytes::<asymmetric::EncryptedData, rkyv::rancor::Error>(ciphertext).ok()?;
-        let mut derived_pin_key = derive_pin_key(pin, device_secret, &self.salt);
-        let mut private_key = symmetric::decrypt(&derived_pin_key, &self.encrypted_private_key)?;
-        derived_pin_key.zeroize();
-        let plaintext =
-            asymmetric::decrypt(private_key.as_slice().try_into().ok()?, &encrypted_data);
-        private_key.zeroize();
-        plaintext
+        let private_key = self.unlock_private_key(pin, device_secret)?;
+        let private_key: &[u8; KEY_LENGTH_32] = private_key.as_slice().try_into().ok()?;
+        asymmetric::decrypt(private_key, &encrypted_data)
     }
 }
 

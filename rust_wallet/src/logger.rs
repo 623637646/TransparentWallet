@@ -1,8 +1,9 @@
 use log::LevelFilter;
 use log::{Level, Metadata, Record};
-use rx_rust::observable::Observable;
 use rx_rust::observer::Observer;
 use rx_rust::subject::publish_subject::PublishSubject;
+use rx_rust::subject::{SubjectExt, SubjectObservable};
+use rx_rust::thread_mode::Shared;
 use std::convert::Infallible;
 use std::ops::Deref;
 use std::sync::LazyLock;
@@ -24,9 +25,9 @@ pub struct LogEntry {
     pub msg: String,
 }
 
-static APP_LOGGER: LazyLock<AppLogger> = LazyLock::new(|| AppLogger(PublishSubject::new()));
+static APP_LOGGER: LazyLock<AppLogger> = LazyLock::new(|| AppLogger(PublishSubject::shared()));
 
-struct AppLogger(PublishSubject<'static, LogEntry, Infallible>);
+struct AppLogger(PublishSubject<'static, LogEntry, Infallible, Shared>);
 
 impl log::Log for AppLogger {
     fn enabled(&self, _metadata: &Metadata) -> bool {
@@ -49,15 +50,20 @@ impl log::Log for AppLogger {
             tag: record.target().to_string(),
             msg: record.args().to_string(),
         };
-        self.0.clone().on_next(entry);
+        let _ = self.0.clone().on_next(entry);
     }
 
     fn flush(&self) {}
 }
 
-pub fn get_logger_observable() -> impl Observable<'static, 'static, LogEntry, Infallible> {
+/// What [`get_logger_observable`] returns: the log subject's observable side only.
+pub type LogEntries = SubjectObservable<PublishSubject<'static, LogEntry, Infallible, Shared>>;
+
+/// The log entries. The subject keeps its own type, so a subscriber reaches it without a box, and
+/// the wrapper hides the observer side: only [`log::Log`] above pushes entries in.
+pub fn get_logger_observable() -> LogEntries {
     if log::set_logger(APP_LOGGER.deref()).is_ok() {
         log::set_max_level(LevelFilter::Debug);
     }
-    APP_LOGGER.0.clone()
+    APP_LOGGER.0.clone().into_observable()
 }

@@ -1,9 +1,8 @@
 use crate::api::context::Context;
-use crate::utils::bridge_helper::{subscribe_with_bridge_callback, BridgeSubscription};
+use crate::utils::bridge_helper::{bridge_state_stream, BridgeSubscription};
 use crate::utils::never::BridgeNever;
 use flutter_rust_bridge::{frb, DartFnFuture};
 pub use rust_wallet::managers::app_mode::entities::AppMode;
-use rx_rust::observable::observable_ext::ObservableExt;
 
 #[frb(mirror(AppMode))]
 pub enum _AppMode {
@@ -15,16 +14,11 @@ pub enum _AppMode {
 impl Context {
     pub async fn app_mode_stream(
         &self,
-        on_next: impl Fn(AppMode) -> DartFnFuture<()> + Send + Sync + 'static,
-        on_termination: impl FnOnce(Option<BridgeNever>) -> DartFnFuture<()> + Send + Sync + 'static,
+        on_next: impl Fn(AppMode) -> DartFnFuture<()> + Send + 'static,
+        on_termination: impl FnOnce(Option<BridgeNever>) -> DartFnFuture<()> + Send + 'static,
     ) -> BridgeSubscription {
-        subscribe_with_bridge_callback(
-            || {
-                self.wallet_app
-                    .app_mode_manager
-                    .app_mode()
-                    .map_infallible_to_error()
-            },
+        bridge_state_stream(
+            self.wallet_app.app_mode_manager.app_mode(),
             on_next,
             on_termination,
         )

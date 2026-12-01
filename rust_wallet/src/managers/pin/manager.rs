@@ -1,7 +1,7 @@
 use crate::{
     error::WalletError,
     managers::{
-        db::{Repository, RepositoryError},
+        db::{Repository, RepositoryError, ResetSubscription},
         pin,
         secure_storage::{SecureStorage, SecureStorageError},
     },
@@ -9,10 +9,15 @@ use crate::{
 use rand::Rng;
 use rust_secret::secret_context::SecretContext;
 use rx_rust::{
-    disposable::subscription::Subscription,
-    observable::{Observable, observable_ext::ObservableExt},
+    disposable::dispose_on_drop::DisposeOnDrop,
+    observable::{ObservableExt, ObservableTypes},
     observer::Observer,
-    subject::{behavior_subject::BehaviorSubject, publish_subject::PublishSubject},
+    operators::transforming::map::Map,
+    subject::{
+        SubjectExt, SubjectObservable, behavior_subject::BehaviorSubject,
+        publish_subject::PublishSubject,
+    },
+    thread_mode::Shared,
 };
 use std::convert::Infallible;
 use thiserror::Error;
@@ -38,15 +43,38 @@ pub enum PinAttemptResult {
     Failed(u8), // remaining attempts, 0 means the app is reset.
 }
 
+/// What [`PinManager::app_reset_required`] returns: the reset subject's observable side only.
+pub(crate) type AppResetRequired =
+    SubjectObservable<PublishSubject<'static, (), Infallible, Shared>>;
+
+/// A subscription to [`AppResetRequired`], which disposes itself when dropped.
+pub(crate) type AppResetSubscription =
+    DisposeOnDrop<<AppResetRequired as ObservableTypes>::Disposal>;
+
+/// The secret context, `None` until the user sets a PIN.
+type SecretContextSubject = BehaviorSubject<'static, Option<SecretContext>, Infallible, Shared>;
+
+/// What [`PinManager::has_pin`] returns: whether a PIN is set.
+///
+/// Named rather than boxed: its selector captures nothing, so it is a plain function pointer and
+/// the whole pipeline can be written out. The source is the subject's observable side only, so a
+/// consumer cannot push a secret context in through it.
+pub type HasPin = Map<
+    Option<SecretContext>,
+    SubjectObservable<SecretContextSubject>,
+    fn(Option<SecretContext>) -> bool,
+>;
+
 const KEY_NAME_DEVICE_SECRET: &str = "hardware_based_device_secret";
 const KEY_NAME_NUMBER_OF_PIN_FAILED: &str = "number_of_pin_failed";
 
 pub struct PinManager<R, S> {
     repository: R,
     secure_storage: S,
-    secret_context: BehaviorSubject<'static, Option<SecretContext>, Infallible>, // None means that the user has not set a PIN yet
-    app_reset_required: PublishSubject<'static, (), Infallible>,
-    _subscription: Subscription<'static>,
+    // None means that the user has not set a PIN yet.
+    secret_context: SecretContextSubject,
+    app_reset_required: PublishSubject<'static, (), Infallible, Shared>,
+    _subscription: ResetSubscription,
 }
 
 impl<R, S> PinManager<R, S>
@@ -59,13 +87,13 @@ where
         let secret_context = model
             .secret_context_data
             .map(|value| SecretContext::from_bytes(&value).expect("secret_context data is valid"));
-        let secret_context = BehaviorSubject::new(secret_context);
+        let secret_context = BehaviorSubject::shared(secret_context);
         let _subscription = repository.reset_default_when_reset_notify(secret_context.clone());
         Ok(Self {
             repository,
             secure_storage,
             secret_context,
-            app_reset_required: PublishSubject::new(),
+            app_reset_required: PublishSubject::shared(),
             _subscription,
         })
     }
@@ -117,7 +145,7 @@ where
                     .await?;
                 Ok(TOTAL_ATTEMPTS - number_of_pin_failed)
             } else {
-                self.app_reset_required.clone().on_next(());
+                let _ = self.app_reset_required.clone().on_next(());
                 Ok(0)
             }
         } else {
@@ -134,12 +162,17 @@ where
             .await
     }
 
-    pub(crate) fn app_reset_required(&self) -> impl Observable<'static, 'static, (), Infallible> {
-        self.app_reset_required.clone()
+    pub(crate) fn app_reset_required(&self) -> AppResetRequired {
+        self.app_reset_required.clone().into_observable()
     }
 
-    pub fn has_pin(&self) -> impl Observable<'static, 'static, bool, Infallible> {
-        self.secret_context.clone().map(|model| model.is_some())
+    /// Derived from the secret context rather than kept beside it, so it cannot miss a way the
+    /// context changes.
+    pub fn has_pin(&self) -> HasPin {
+        self.secret_context
+            .clone()
+            .into_observable()
+            .map(is_pin_set as fn(_) -> _)
     }
 
     pub async fn create(&self, pin: &[u8]) -> Result<(), WalletError> {
@@ -153,7 +186,7 @@ where
         let mut model = pin::Model::default();
         model.secret_context_data = Some(secret_context.to_bytes());
         self.repository.write_unique::<pin::Entity>(model).await?;
-        self.secret_context.clone().on_next(Some(secret_context));
+        let _ = self.secret_context.clone().on_next(Some(secret_context));
         Ok(())
     }
 
@@ -167,7 +200,7 @@ where
         let mut model = pin::Model::default();
         model.secret_context_data = None;
         self.repository.write_unique::<pin::Entity>(model).await?;
-        self.secret_context.clone().on_next(None);
+        let _ = self.secret_context.clone().on_next(None);
         Ok(())
     }
 
@@ -191,7 +224,7 @@ where
         let mut model = pin::Model::default();
         model.secret_context_data = Some(secret_context.to_bytes());
         self.repository.write_unique::<pin::Entity>(model).await?;
-        self.secret_context.clone().on_next(Some(secret_context));
+        let _ = self.secret_context.clone().on_next(Some(secret_context));
         Ok(PinAttemptResult::Success)
     }
 
@@ -212,6 +245,11 @@ where
     }
 }
 
+/// The selector of [`HasPin`].
+fn is_pin_set(secret_context: Option<SecretContext>) -> bool {
+    secret_context.is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +257,8 @@ mod tests {
         db::DBManager,
         secure_storage::{SecureStorageError, mock_secure_storage::MockSecureStorage},
     };
+
+    use std::sync::{Arc, Mutex};
 
     const PIN: &[u8] = b"123456";
     const NEW_PIN: &[u8] = b"654321";
@@ -235,6 +275,38 @@ mod tests {
             manager.verify_pin(PIN).await,
             Err(WalletError::PinError(PinError::VerifyPinWhenNoPin))
         ));
+    }
+
+    /// `has_pin` is derived from the secret context rather than set beside it, so this covers
+    /// every way the context changes: loaded at startup, a PIN created, a PIN deleted, and a full
+    /// app reset, which clears the context from the repository's side.
+    #[tokio::test]
+    async fn has_pin_follows_the_secret_context() {
+        let db = DBManager::new_memory_db().await.unwrap();
+        let secure_storage = MockSecureStorage::new();
+        let manager = PinManager::new(db.clone(), secure_storage).await.unwrap();
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen_in_observer = seen.clone();
+        let _subscription = manager.has_pin().subscribe_with_callback(
+            move |has_pin| seen_in_observer.lock().unwrap().push(has_pin),
+            |_| {},
+        );
+
+        // Subscribing takes the current value.
+        assert_eq!(*seen.lock().unwrap(), [false]);
+
+        manager.create(PIN).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), [false, true]);
+
+        manager.delete_pin().await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), [false, true, false]);
+
+        // A reset clears the secret context from the repository's side, which has to reach
+        // `has_pin` as well.
+        manager.create(PIN).await.unwrap();
+        db.reset().await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), [false, true, false, true, false]);
     }
 
     #[tokio::test]
@@ -390,7 +462,7 @@ mod tests {
 
     #[tokio::test]
     async fn handle_pin_failed_emits_reset_signal_on_exhaustion() {
-        use rx_rust::observable::observable_ext::ObservableExt;
+        use rx_rust::observable::ObservableExt;
         use std::sync::{Arc, Mutex};
 
         let db = DBManager::new_memory_db().await.unwrap();

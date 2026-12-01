@@ -1,8 +1,10 @@
 use rx_rust::{
-    disposable::subscription::Subscription,
-    observable::{Observable, observable_ext::ObservableExt},
+    disposable::dispose_on_drop::DisposeOnDrop,
+    observable::{ObservableExt, ObservableTypes},
     observer::Observer,
     subject::publish_subject::PublishSubject,
+    subject::{SubjectExt, SubjectObservable},
+    thread_mode::Shared,
 };
 use sea_orm::{
     ActiveModelTrait, ConnectOptions, Database, DatabaseConnection, EntityTrait, IntoActiveModel,
@@ -26,6 +28,16 @@ pub enum RepositoryError {
     IOError(#[from] std::io::Error),
 }
 
+/// What [`Repository::reset_notify`] returns: the reset subject's observable side only.
+pub type ResetNotify = SubjectObservable<PublishSubject<'static, (), Infallible, Shared>>;
+
+/// A subscription to [`ResetNotify`], which disposes itself when dropped.
+///
+/// It is spelled through [`ResetNotify`] rather than written out, because a disposal never
+/// mentions the observer it was subscribed with: it is the subject's own, so naming it costs
+/// nothing and follows the subject if it ever changes.
+pub type ResetSubscription = DisposeOnDrop<<ResetNotify as ObservableTypes>::Disposal>;
+
 pub trait Repository {
     fn read_unique<T>(
         &self,
@@ -47,19 +59,18 @@ pub trait Repository {
 
     fn reset(&self) -> impl Future<Output = Result<(), RepositoryError>> + Send + 'static;
 
-    fn reset_notify(&self) -> impl Observable<'static, 'static, (), Infallible>;
+    fn reset_notify(&self) -> ResetNotify;
 
     fn reset_default_when_reset_notify<T>(
         &self,
-        mut target: impl Observer<T, Infallible> + Send + Sync + 'static,
-    ) -> Subscription<'static>
+        mut target: impl Observer<T, Infallible> + Send + 'static,
+    ) -> ResetSubscription
     where
-        T: Default + Clone + Send + Sync + 'static,
+        T: Default + Send + 'static,
     {
-        let reset_notify = self.reset_notify();
-        reset_notify.subscribe_with_callback(
+        self.reset_notify().subscribe_with_callback(
             move |_| {
-                target.on_next(T::default());
+                let _ = target.on_next(T::default());
             },
             |_| {},
         )
@@ -70,7 +81,7 @@ pub trait Repository {
 pub struct DBManager {
     connection: Arc<RwLock<DatabaseConnection>>,
     working_path: Option<PathBuf>,
-    reset_notify: PublishSubject<'static, (), Infallible>,
+    reset_notify: PublishSubject<'static, (), Infallible, Shared>,
 }
 
 const DB_NAME: &str = "wallet.db";
@@ -81,7 +92,7 @@ impl DBManager {
         Ok(Self {
             connection: Arc::new(RwLock::new(connection)),
             working_path: Some(working_path),
-            reset_notify: PublishSubject::new(),
+            reset_notify: PublishSubject::shared(),
         })
     }
 
@@ -121,7 +132,7 @@ impl DBManager {
         Ok(Self {
             connection: Arc::new(RwLock::new(connection)),
             working_path: None,
-            reset_notify: PublishSubject::new(),
+            reset_notify: PublishSubject::shared(),
         })
     }
 }
@@ -203,12 +214,41 @@ impl Repository for DBManager {
             drop(lock);
 
             // run reset callbacks
-            reset_notify.on_next(());
+            let _ = reset_notify.on_next(());
             Ok(())
         }
     }
 
-    fn reset_notify(&self) -> impl Observable<'static, 'static, (), Infallible> {
-        self.reset_notify.clone()
+    fn reset_notify(&self) -> ResetNotify {
+        self.reset_notify.clone().into_observable()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rx_rust::subject::behavior_subject::BehaviorSubject;
+
+    /// A reset subscription is `Send + Sync`, so it can be stored inside the managers handed to
+    /// Dart through `flutter_rust_bridge`, which asks both of them; and dropping it stops the
+    /// resets, since it disposes what it wraps.
+    #[tokio::test]
+    async fn reset_subscription_is_send_sync_and_stops_resetting_on_drop() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<ResetSubscription>();
+
+        let db = DBManager::new_memory_db().await.unwrap();
+        let target: BehaviorSubject<'static, u8, Infallible, Shared> = BehaviorSubject::shared(7);
+        let subscription = db.reset_default_when_reset_notify(target.clone());
+
+        // While it is held, a reset puts the target back to its default.
+        db.reset().await.unwrap();
+        assert_eq!(target.value(), 0);
+
+        // Once it is dropped, a reset no longer reaches the target.
+        let _ = target.clone().on_next(9);
+        drop(subscription);
+        db.reset().await.unwrap();
+        assert_eq!(target.value(), 9);
     }
 }

@@ -1,9 +1,11 @@
-use crate::utils::bridge_helper::{subscribe_with_bridge_callback, BridgeSubscription};
+use crate::utils::bridge_helper::{bridge_event_stream, BridgeSubscription};
 use flutter_rust_bridge::{frb, DartFnFuture, PanicBacktrace};
 pub use rust_wallet::logger::{LogEntry, LogLevel};
 use rust_wallet::{
     app::WalletApp, logger::get_logger_observable, managers::secure_storage::SecureStorageError,
 };
+use std::convert::Infallible;
+use std::num::NonZeroUsize;
 use std::{future::Future, pin::Pin, sync::Arc};
 
 #[flutter_rust_bridge::frb(init)]
@@ -11,6 +13,11 @@ pub async fn init_rust() {
     std::env::set_var("RUST_BACKTRACE", "1");
     PanicBacktrace::setup();
 }
+
+/// How many log entries wait for Dart at most. Beyond this the oldest waiting entries are dropped,
+/// keeping the newest, which are the ones closest to whatever caused the burst; the bridge logs a
+/// warning saying how many.
+const LOG_BUFFER_CAPACITY: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -33,7 +40,7 @@ pub enum _LogLevel {
 
 pub async fn init_context(
     working_dir: String,
-    logger: impl Fn(LogEntry) -> DartFnFuture<()> + Send + Sync + 'static,
+    logger: impl Fn(LogEntry) -> DartFnFuture<()> + Send + 'static,
     secure_storage_writer: impl Fn(String, Option<Vec<u8>>) -> DartFnFuture<Option<String>>
         + Send
         + Sync
@@ -45,8 +52,12 @@ pub async fn init_context(
     secure_storage_cleaner: impl Fn() -> DartFnFuture<Option<String>> + Send + Sync + 'static,
 ) -> anyhow::Result<Context> {
     // Must init logger first
-    let _log_subscription =
-        subscribe_with_bridge_callback(get_logger_observable, logger, |_| unreachable!());
+    let _log_subscription = bridge_event_stream(
+        get_logger_observable(),
+        LOG_BUFFER_CAPACITY,
+        logger,
+        |_: Option<Infallible>| unreachable!(),
+    );
 
     let secure_storage_writer = Arc::new(
         move |key: String,

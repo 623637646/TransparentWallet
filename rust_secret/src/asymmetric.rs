@@ -21,13 +21,12 @@ pub(crate) fn encrypt(other_public_key: &[u8; KEY_LENGTH_32], plaintext: &[u8]) 
     let private_key = EphemeralSecret::random();
     let public_key = PublicKey::from(&private_key);
 
-    // generate shared secret
-    let mut shared_secret = private_key.diffie_hellman(&other_public_key);
+    // generate shared secret, zeroized on drop
+    let shared_secret = private_key.diffie_hellman(&other_public_key);
 
     // generate symmetric key
     let salt = generate_nonce();
     let hk = Hkdf::<Sha256>::new(Some(&salt), shared_secret.as_bytes());
-    shared_secret.zeroize();
     let mut key_bytes = [0u8; KEY_LENGTH_32];
     hk.expand(DERIVATION_KEY, &mut key_bytes).unwrap();
 
@@ -51,11 +50,11 @@ pub(crate) fn decrypt(
     // generate shared secret
     let private_key = StaticSecret::from(*other_private_key);
 
-    let mut shared_secret = private_key.diffie_hellman(&public_key);
+    // shared secret is zeroized on drop
+    let shared_secret = private_key.diffie_hellman(&public_key);
 
     // generate symmetric key
     let hk = Hkdf::<Sha256>::new(Some(&encrypted_data.salt), shared_secret.as_bytes());
-    shared_secret.zeroize();
     let mut key_bytes = [0u8; KEY_LENGTH_32];
     hk.expand(DERIVATION_KEY, &mut key_bytes).unwrap();
 

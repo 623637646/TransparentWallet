@@ -1,17 +1,23 @@
 use crate::managers::{
     app_mode::{self, AppMode},
-    db::{Repository, RepositoryError},
+    db::{Repository, RepositoryError, ResetSubscription},
 };
 use rx_rust::{
-    disposable::subscription::Subscription, observable::Observable, observer::Observer,
-    subject::behavior_subject::BehaviorSubject,
+    observer::Observer,
+    subject::{SubjectExt, SubjectObservable, behavior_subject::BehaviorSubject},
+    thread_mode::Shared,
 };
 use std::convert::Infallible;
 
+/// What [`AppModeManager::app_mode`] returns: the app mode subject's observable side only, so a
+/// consumer cannot push a mode in and bypass [`AppModeManager::set_app_mode`], which persists it.
+pub type AppModeObservable =
+    SubjectObservable<BehaviorSubject<'static, AppMode, Infallible, Shared>>;
+
 pub struct AppModeManager<R> {
     repository: R,
-    app_mode: BehaviorSubject<'static, AppMode, Infallible>,
-    _subscription: Subscription<'static>,
+    app_mode: BehaviorSubject<'static, AppMode, Infallible, Shared>,
+    _subscription: ResetSubscription,
 }
 
 impl<R> AppModeManager<R>
@@ -20,7 +26,7 @@ where
 {
     pub(crate) async fn new(repository: R) -> Result<Self, RepositoryError> {
         let model = repository.read_unique::<app_mode::Entity>().await?;
-        let app_mode = BehaviorSubject::new(model.app_mode);
+        let app_mode = BehaviorSubject::shared(model.app_mode);
         let _subscription = repository.reset_default_when_reset_notify(app_mode.clone());
         Ok(Self {
             repository,
@@ -29,8 +35,8 @@ where
         })
     }
 
-    pub fn app_mode(&self) -> impl Observable<'static, 'static, AppMode, Infallible> + Clone {
-        self.app_mode.clone()
+    pub fn app_mode(&self) -> AppModeObservable {
+        self.app_mode.clone().into_observable()
     }
 
     pub async fn set_app_mode(&self, app_mode: AppMode) -> Result<(), RepositoryError> {
@@ -39,7 +45,7 @@ where
         self.repository
             .write_unique::<app_mode::Entity>(model)
             .await?;
-        self.app_mode.clone().on_next(app_mode);
+        let _ = self.app_mode.clone().on_next(app_mode);
         Ok(())
     }
 }

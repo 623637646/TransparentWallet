@@ -20,14 +20,13 @@ impl SecretContext {
         let salt = generate_nonce();
         let mut derived_pin_key = derive_pin_key(pin, device_secret, &salt);
 
-        // generate public and private key
-        let mut private_key = StaticSecret::random();
+        // generate public and private key, private key is zeroized on drop
+        let private_key = StaticSecret::random();
         let public_key = PublicKey::from(&private_key);
 
         // encrypt private key
         let encrypted_private_key = symmetric::encrypt(&derived_pin_key, private_key.as_bytes());
         derived_pin_key.zeroize();
-        private_key.zeroize();
 
         SecretContext {
             salt,

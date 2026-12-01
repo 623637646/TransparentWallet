@@ -15,11 +15,11 @@ pub(crate) struct EncryptedData {
 }
 
 pub(crate) fn encrypt(data_key: &[u8], plaintext: &[u8]) -> EncryptedData {
-    let key = Key::<Aes256Gcm>::from_slice(data_key);
-    let cipher = Aes256Gcm::new(key);
+    let key = Key::<Aes256Gcm>::try_from(data_key).unwrap();
+    let cipher = Aes256Gcm::new(&key);
     let nonce_bytes = generate_nonce();
-    let nonce = Nonce::from_slice(&nonce_bytes);
-    let ciphertext = cipher.encrypt(nonce, plaintext).unwrap();
+    let nonce = Nonce::from(nonce_bytes);
+    let ciphertext = cipher.encrypt(&nonce, plaintext).unwrap();
     EncryptedData {
         nonce: nonce_bytes,
         ciphertext,
@@ -27,11 +27,11 @@ pub(crate) fn encrypt(data_key: &[u8], plaintext: &[u8]) -> EncryptedData {
 }
 
 pub(crate) fn decrypt(data_key: &[u8], encrypted_data: &EncryptedData) -> Option<Vec<u8>> {
-    let key = Key::<Aes256Gcm>::from_slice(data_key);
-    let cipher = Aes256Gcm::new(key);
-    let nonce = Nonce::from_slice(&encrypted_data.nonce);
+    let key = Key::<Aes256Gcm>::try_from(data_key).ok()?;
+    let cipher = Aes256Gcm::new(&key);
+    let nonce = Nonce::from(encrypted_data.nonce);
     cipher
-        .decrypt(nonce, encrypted_data.ciphertext.as_slice())
+        .decrypt(&nonce, encrypted_data.ciphertext.as_slice())
         .ok()
 }
 

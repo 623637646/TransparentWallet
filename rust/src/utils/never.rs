@@ -5,3 +5,9 @@ use std::convert::Infallible;
 #[frb(opaque)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BridgeNever(Infallible);
+
+impl From<Infallible> for BridgeNever {
+    fn from(never: Infallible) -> Self {
+        match never {}
+    }
+}

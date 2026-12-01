@@ -4,7 +4,7 @@ use crate::{
         app_mode::manager::AppModeManager,
         db::{DBManager, Repository},
         localization::manager::LocalizationManager,
-        pin::manager::PinManager,
+        pin::manager::{AppResetSubscription, PinManager},
         secure_storage::{
             SecureStorage, SecureStorageCleaner, SecureStorageManager, SecureStorageReader,
             SecureStorageWriter,
@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use bon::bon;
-use rx_rust::{disposable::subscription::Subscription, observable::observable_ext::ObservableExt};
+use rx_rust::observable::ObservableExt;
 use std::path::PathBuf;
 
 pub struct WalletApp {
@@ -21,7 +21,7 @@ pub struct WalletApp {
     pub app_mode_manager: AppModeManager<DBManager>,
     pub localization_manager: LocalizationManager<DBManager>,
     pub pin_manager: PinManager<DBManager, SecureStorageManager>,
-    _subscription: Subscription<'static>,
+    _subscription: AppResetSubscription,
 }
 
 #[bon]

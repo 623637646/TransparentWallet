@@ -1,9 +1,8 @@
 use crate::api::context::Context;
-use crate::utils::bridge_helper::{subscribe_with_bridge_callback, BridgeSubscription};
+use crate::utils::bridge_helper::{bridge_state_stream, BridgeSubscription};
 use crate::utils::never::BridgeNever;
 use flutter_rust_bridge::{frb, DartFnFuture};
 pub use rust_wallet::managers::pin::manager::PinAttemptResult;
-use rx_rust::observable::observable_ext::ObservableExt;
 
 #[frb(mirror(PinAttemptResult))]
 pub enum _PinAttemptResult {
@@ -14,16 +13,11 @@ pub enum _PinAttemptResult {
 impl Context {
     pub async fn has_pin_stream(
         &self,
-        on_next: impl Fn(bool) -> DartFnFuture<()> + Send + Sync + 'static,
-        on_termination: impl FnOnce(Option<BridgeNever>) -> DartFnFuture<()> + Send + Sync + 'static,
+        on_next: impl Fn(bool) -> DartFnFuture<()> + Send + 'static,
+        on_termination: impl FnOnce(Option<BridgeNever>) -> DartFnFuture<()> + Send + 'static,
     ) -> BridgeSubscription {
-        subscribe_with_bridge_callback(
-            || {
-                self.wallet_app
-                    .pin_manager
-                    .has_pin()
-                    .map_infallible_to_error()
-            },
+        bridge_state_stream(
+            self.wallet_app.pin_manager.has_pin(),
             on_next,
             on_termination,
         )

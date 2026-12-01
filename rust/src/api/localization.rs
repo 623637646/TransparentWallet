@@ -1,9 +1,9 @@
 use crate::api::context::Context;
-use crate::utils::bridge_helper::{subscribe_with_bridge_callback, BridgeSubscription};
+use crate::utils::bridge_helper::{bridge_state_stream, BridgeSubscription};
 use crate::utils::never::BridgeNever;
 use flutter_rust_bridge::{frb, DartFnFuture};
 pub use rust_wallet::managers::localization::entities::Language;
-use rx_rust::observable::observable_ext::ObservableExt;
+use rx_rust::observable::ObservableExt;
 use rx_rust::operators::creating::throw::Throw;
 use std::collections::HashMap;
 
@@ -16,16 +16,11 @@ pub enum _Language {
 impl Context {
     pub async fn language_stream(
         &self,
-        on_next: impl Fn(Option<Language>) -> DartFnFuture<()> + Send + Sync + 'static,
-        on_termination: impl FnOnce(Option<BridgeNever>) -> DartFnFuture<()> + Send + Sync + 'static,
+        on_next: impl Fn(Option<Language>) -> DartFnFuture<()> + Send + 'static,
+        on_termination: impl FnOnce(Option<BridgeNever>) -> DartFnFuture<()> + Send + 'static,
     ) -> BridgeSubscription {
-        subscribe_with_bridge_callback(
-            || {
-                self.wallet_app
-                    .localization_manager
-                    .language()
-                    .map_infallible_to_error()
-            },
+        bridge_state_stream(
+            self.wallet_app.localization_manager.language(),
             on_next,
             on_termination,
         )
@@ -49,16 +44,14 @@ impl Context {
         &self,
         text_id: String,
         args: Option<HashMap<String, String>>,
-        on_next: impl Fn(String) -> DartFnFuture<()> + Send + Sync + 'static,
-        on_termination: impl FnOnce(Option<String>) -> DartFnFuture<()> + Send + Sync + 'static,
+        on_next: impl Fn(String) -> DartFnFuture<()> + Send + 'static,
+        on_termination: impl FnOnce(Option<String>) -> DartFnFuture<()> + Send + 'static,
     ) -> BridgeSubscription {
-        subscribe_with_bridge_callback(
-            || {
-                self.wallet_app
-                    .localization_manager
-                    .lookup(text_id, args)
-                    .catch(|error| Throw::new(error.to_string()).map_infallible_to_value())
-            },
+        bridge_state_stream(
+            self.wallet_app
+                .localization_manager
+                .lookup(text_id, args)
+                .catch(|error| Throw::new(error.to_string()).with_item_type::<String>()),
             on_next,
             on_termination,
         )

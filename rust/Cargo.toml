@@ -7,12 +7,13 @@ edition = "2021"
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
-log = { version = "0.4.28", features = ["std"] }
-anyhow = "1.0.100"
-tokio = { version = "1.48.0", features = ["full"] }
-rx-rust = { version = "0.3.0", features = ["tokio-scheduler"] }
+log = { version = "0.4.35", features = ["std"] }
+anyhow = "1.0.105"
+tokio = { version = "1.54.1", features = ["full"] }
+rx-rust = { version = "4.0.0", features = ["tokio-scheduler"] }
+futures = "0.3.34"
 rust_wallet = { path = "../rust_wallet" }
-flutter_rust_bridge = "=2.12.0"
+flutter_rust_bridge = "=2.13.0"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

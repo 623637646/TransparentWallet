@@ -53,14 +53,17 @@ impl WalletApp {
         let pin_manager =
             PinManager::new(db_manager.clone(), secure_storage_manager.clone()).await?;
 
-        // Subscribe to pin reset signal: when PIN attempts are exhausted, perform a full app reset
+        // Subscribe to pin reset signal: when PIN attempts are exhausted, perform a full app reset.
+        // The runtime handle is captured here because rx-rust invokes the callback synchronously
+        // on the emitting thread, which is not guaranteed to be a tokio worker.
         let db_manager_cloned = db_manager.clone();
         let secure_storage_manager_cloned = secure_storage_manager.clone();
+        let runtime = tokio::runtime::Handle::current();
         let _subscription = pin_manager.app_reset_required().subscribe_with_callback(
             move |_| {
                 let db = db_manager_cloned.clone();
                 let storage = secure_storage_manager_cloned.clone();
-                tokio::spawn(async move {
+                runtime.spawn(async move {
                     // Logged, not unwrapped: this runs detached, so a panic here would be
                     // swallowed by the task and leave no trace of a reset that did not happen.
                     match do_reset_app(&storage, &db).await {

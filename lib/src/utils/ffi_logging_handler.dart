@@ -43,25 +43,23 @@ class CustomLoggingHandler extends BaseHandler {
   void _logSuccess(
     String mode,
     BaseTask task,
-    DateTime startTime,
+    Stopwatch stopwatch,
     Object? result,
   ) {
-    final duration = DateTime.now().difference(startTime);
     logger.d(
-      '[FFI $mode] ✅ Success: ${task.constMeta.debugName} in ${duration.inMilliseconds}ms | Result: $result',
+      '[FFI $mode] ✅ Success: ${task.constMeta.debugName} in ${stopwatch.elapsedMilliseconds}ms | Result: $result',
     );
   }
 
   void _logError(
     String mode,
     BaseTask task,
-    DateTime startTime,
+    Stopwatch stopwatch,
     Object error,
     StackTrace stackTrace,
   ) {
-    final duration = DateTime.now().difference(startTime);
     logger.e(
-      '[FFI $mode] ❌ Error: ${task.constMeta.debugName} in ${duration.inMilliseconds}ms',
+      '[FFI $mode] ❌ Error: ${task.constMeta.debugName} in ${stopwatch.elapsedMilliseconds}ms',
       error: error,
       stackTrace: stackTrace,
     );
@@ -74,14 +72,15 @@ class CustomLoggingHandler extends BaseHandler {
       return super.executeNormal(task);
     }
 
-    final startTime = DateTime.now();
+    // Monotonic: a wall-clock adjustment mid-call must not skew the duration.
+    final stopwatch = Stopwatch()..start();
     _logStart('Normal', task);
     try {
       final result = await super.executeNormal(task);
-      _logSuccess('Normal', task, startTime, result);
+      _logSuccess('Normal', task, stopwatch, result);
       return result;
     } catch (e, s) {
-      _logError('Normal', task, startTime, e, s);
+      _logError('Normal', task, stopwatch, e, s);
       rethrow;
     }
   }
@@ -90,14 +89,15 @@ class CustomLoggingHandler extends BaseHandler {
   S executeSync<S, E extends Object, WireSyncType>(
     SyncTask<S, E, WireSyncType> task,
   ) {
-    final startTime = DateTime.now();
+    // Monotonic: a wall-clock adjustment mid-call must not skew the duration.
+    final stopwatch = Stopwatch()..start();
     _logStart('Sync', task);
     try {
       final result = super.executeSync(task);
-      _logSuccess('Sync', task, startTime, result);
+      _logSuccess('Sync', task, stopwatch, result);
       return result;
     } catch (e, s) {
-      _logError('Sync', task, startTime, e, s);
+      _logError('Sync', task, stopwatch, e, s);
       rethrow;
     }
   }

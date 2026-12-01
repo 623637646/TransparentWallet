@@ -5,8 +5,10 @@ use sha2::Sha256;
 use x25519_dalek::{EphemeralSecret, PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
-/// HKDF `info` string binding the derived key to this scheme.
-const DERIVATION_KEY: &[u8] = b"derivation_key";
+/// HKDF `info` string binding the derived key to this scheme: product, construction and version,
+/// so a key derived here can never collide with one derived for another purpose. Changing it makes
+/// every existing ciphertext undecryptable, so a new scheme gets a new version, not an edit.
+const DERIVATION_KEY: &[u8] = b"janus-wallet/x25519-hkdf-sha256-aes256gcm/v1";
 
 /// ECIES-style envelope: ephemeral X25519 public key, HKDF salt and the
 /// AES-256-GCM payload.
@@ -35,7 +37,7 @@ pub(crate) fn encrypt(other_public_key: &[u8; KEY_LENGTH_32], plaintext: &[u8]) 
     let key_bytes = derive_symmetric_key(&salt, shared_secret.as_bytes());
 
     // encrypt symmetric
-    let encrypted_data = symmetric::encrypt(key_bytes.as_ref(), plaintext);
+    let encrypted_data = symmetric::encrypt(&key_bytes, plaintext);
 
     EncryptedData {
         salt,
@@ -59,7 +61,7 @@ pub(crate) fn decrypt(
     let key_bytes = derive_symmetric_key(&encrypted_data.salt, shared_secret.as_bytes());
 
     // decrypt
-    symmetric::decrypt(key_bytes.as_ref(), &encrypted_data.encrypted_data)
+    symmetric::decrypt(&key_bytes, &encrypted_data.encrypted_data)
 }
 
 /// HKDF-SHA256(salt, shared_secret) → 32-byte AES key, zeroized on drop.

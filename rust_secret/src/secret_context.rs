@@ -47,8 +47,7 @@ impl SecretContext {
         let public_key = PublicKey::from(&private_key);
 
         // encrypt private key
-        let encrypted_private_key =
-            symmetric::encrypt(derived_pin_key.as_ref(), private_key.as_bytes());
+        let encrypted_private_key = symmetric::encrypt(&derived_pin_key, private_key.as_bytes());
 
         SecretContext {
             salt,
@@ -61,8 +60,7 @@ impl SecretContext {
     /// (or device secret) is wrong. The returned buffer is zeroized on drop.
     fn unlock_private_key(&self, pin: &[u8], device_secret: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         let derived_pin_key = derive_pin_key(pin, device_secret, &self.salt);
-        symmetric::decrypt(derived_pin_key.as_ref(), &self.encrypted_private_key)
-            .map(Zeroizing::new)
+        symmetric::decrypt(&derived_pin_key, &self.encrypted_private_key).map(Zeroizing::new)
     }
 
     /// Re-locks the private key under `new_pin` with a fresh salt.
@@ -78,7 +76,7 @@ impl SecretContext {
 
         // encrypt private key
         let new_encrypted_private_key =
-            symmetric::encrypt(new_derived_pin_key.as_ref(), private_key.as_slice());
+            symmetric::encrypt(&new_derived_pin_key, private_key.as_slice());
 
         // update
         self.salt = new_salt;
@@ -94,7 +92,8 @@ impl SecretContext {
 
     /// Serializes for persistence. Contains no plaintext secrets.
     pub fn to_bytes(&self) -> Vec<u8> {
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(self).unwrap();
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(self)
+            .expect("serializing fixed-size arrays and byte vectors cannot fail");
         bytes.into_vec()
     }
 
@@ -107,7 +106,8 @@ impl SecretContext {
     /// Encrypts `plaintext` to this context's public key. No PIN needed.
     pub fn encrypt(&self, plaintext: &[u8]) -> Vec<u8> {
         let encrypted_data = asymmetric::encrypt(&self.public_key, plaintext);
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&encrypted_data).unwrap();
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&encrypted_data)
+            .expect("serializing fixed-size arrays and byte vectors cannot fail");
         bytes.into_vec()
     }
 

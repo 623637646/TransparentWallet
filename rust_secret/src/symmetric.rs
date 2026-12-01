@@ -1,4 +1,4 @@
-use crate::nonce::generate_nonce;
+use crate::{KEY_LENGTH_32, nonce::generate_nonce};
 use aes_gcm::{
     Aes256Gcm, Key, Nonce,
     aead::{Aead, KeyInit},
@@ -16,13 +16,15 @@ pub(crate) struct EncryptedData {
     ciphertext: Vec<u8>,
 }
 
-/// Encrypts `plaintext` with a fresh random nonce. `data_key` must be 32 bytes.
-pub(crate) fn encrypt(data_key: &[u8], plaintext: &[u8]) -> EncryptedData {
-    let key = Key::<Aes256Gcm>::try_from(data_key).unwrap();
-    let cipher = Aes256Gcm::new(&key);
+/// Encrypts `plaintext` with a fresh random nonce.
+pub(crate) fn encrypt(data_key: &[u8; KEY_LENGTH_32], plaintext: &[u8]) -> EncryptedData {
+    let key: &Key<Aes256Gcm> = data_key.into();
+    let cipher = Aes256Gcm::new(key);
     let nonce_bytes = generate_nonce();
     let nonce = Nonce::from(nonce_bytes);
-    let ciphertext = cipher.encrypt(&nonce, plaintext).unwrap();
+    let ciphertext = cipher
+        .encrypt(&nonce, plaintext)
+        .expect("AES-GCM only rejects plaintexts beyond 64 GiB");
     EncryptedData {
         nonce: nonce_bytes,
         ciphertext,
@@ -30,9 +32,12 @@ pub(crate) fn encrypt(data_key: &[u8], plaintext: &[u8]) -> EncryptedData {
 }
 
 /// Decrypts and authenticates; returns `None` on a wrong key or tampered data.
-pub(crate) fn decrypt(data_key: &[u8], encrypted_data: &EncryptedData) -> Option<Vec<u8>> {
-    let key = Key::<Aes256Gcm>::try_from(data_key).ok()?;
-    let cipher = Aes256Gcm::new(&key);
+pub(crate) fn decrypt(
+    data_key: &[u8; KEY_LENGTH_32],
+    encrypted_data: &EncryptedData,
+) -> Option<Vec<u8>> {
+    let key: &Key<Aes256Gcm> = data_key.into();
+    let cipher = Aes256Gcm::new(key);
     let nonce = Nonce::from(encrypted_data.nonce);
     cipher
         .decrypt(&nonce, encrypted_data.ciphertext.as_slice())

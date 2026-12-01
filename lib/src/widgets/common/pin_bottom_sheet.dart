@@ -175,6 +175,7 @@ class _PinBottomSheetState extends ConsumerState<PinBottomSheet> {
           final appContext = ref.appContext;
           final result = await appContext.verifyPin(pin: _currentInput);
           if (result is PinAttemptResult_Success) {
+            if (!mounted) return;
             _oldPin.clear();
             _oldPin.addAll(_currentInput);
             setState(() {

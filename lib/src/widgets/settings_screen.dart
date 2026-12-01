@@ -29,34 +29,36 @@ class SettingsScreen extends ConsumerWidget {
     required VoidCallback onTap,
   }) {
     final tokens = DesignTheme.of(context);
-    return InkWell(
-      onTap: onTap,
+    // The tile color lives on the Material, not on a child Container: an opaque
+    // Container would paint over the InkWell's ripple.
+    return Material(
+      color: tokens.colors.surfaceTile1,
       borderRadius: DesignTokens.rounded.md,
-      child: Container(
-        padding: EdgeInsets.all(DesignTokens.spacing.md),
-        decoration: BoxDecoration(
-          color: tokens.colors.surfaceTile1,
-          borderRadius: DesignTokens.rounded.md,
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: tokens.colors.ink, size: 24.0),
-            SizedBox(width: DesignTokens.spacing.md),
-            Expanded(
-              child: LocalizedText(
-                titleKey,
-                style: DesignTokens.typography.body.copyWith(
-                  color: tokens.colors.ink,
-                  fontWeight: FontWeight.w500,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: DesignTokens.rounded.md,
+        child: Padding(
+          padding: EdgeInsets.all(DesignTokens.spacing.md),
+          child: Row(
+            children: [
+              Icon(icon, color: tokens.colors.ink, size: 24.0),
+              SizedBox(width: DesignTokens.spacing.md),
+              Expanded(
+                child: LocalizedText(
+                  titleKey,
+                  style: DesignTokens.typography.body.copyWith(
+                    color: tokens.colors.ink,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
-            ),
-            Icon(
-              Icons.chevron_right_outlined,
-              color: tokens.colors.bodyMuted,
-              size: 20.0,
-            ),
-          ],
+              Icon(
+                Icons.chevron_right_outlined,
+                color: tokens.colors.bodyMuted,
+                size: 20.0,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -130,6 +132,9 @@ class SettingsScreen extends ConsumerWidget {
                     titleKey: 'settings-reset-wallet-mode',
                     onTap: () async {
                       final tokens = DesignTheme.of(context);
+                      // Read before the dialog: `ref` must not be used after an
+                      // async gap, when this screen may already be gone.
+                      final appContext = ref.appContext;
                       final bool? confirmReset = await showDialog<bool>(
                         context: context,
                         builder: (context) => AlertDialog(
@@ -187,7 +192,6 @@ class SettingsScreen extends ConsumerWidget {
 
                       if (confirmReset == true) {
                         try {
-                          final appContext = ref.appContext;
                           await appContext.resetApp();
                         } catch (e, s) {
                           logger.e(

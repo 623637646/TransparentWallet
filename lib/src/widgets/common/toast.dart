@@ -13,13 +13,22 @@ import 'package:janus_wallet/src/utils/design_tokens.dart';
 /// Toast.show(context, 'pin-create-success');
 /// ```
 class Toast {
-  /// Shows the localized [textId] in the nearest [Overlay].
+  /// The toast on screen, if any. A new one replaces it rather than stacking
+  /// on top of it at the same position.
+  static OverlayEntry? _current;
+
+  /// Shows the localized [textId] in the nearest [Overlay], replacing the
+  /// toast already shown.
   static void show(
     BuildContext context,
     String textId, {
     Map<String, String>? args,
   }) {
     final overlay = Overlay.of(context);
+
+    // Removing it disposes its widget, which cancels its dismiss timer, so its
+    // onDismiss can no longer fire and remove it a second time.
+    _current?.remove();
 
     late OverlayEntry entry;
     entry = OverlayEntry(
@@ -42,6 +51,7 @@ class Toast {
                       textId: textId,
                       args: args,
                       onDismiss: () {
+                        if (identical(_current, entry)) _current = null;
                         entry.remove();
                       },
                     ),
@@ -55,6 +65,7 @@ class Toast {
     );
 
     overlay.insert(entry);
+    _current = entry;
   }
 }
 

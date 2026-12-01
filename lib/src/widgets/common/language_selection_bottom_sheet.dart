@@ -56,14 +56,16 @@ class LanguageSelectionBottomSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = DesignTheme.of(context);
 
-    Widget buildOptionsList(Language? selectedLang) {
+    // `null` means "follow the system", so while the stream has not delivered
+    // yet ([loaded] false) no option may be shown as selected.
+    Widget buildOptionsList(Language? selectedLang, {bool loaded = true}) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           _buildOption(
             context,
             titleKey: 'language-option-system',
-            isSelected: selectedLang == null,
+            isSelected: loaded && selectedLang == null,
             onTap: () => _selectLanguage(context, ref, null),
           ),
           Divider(color: tokens.colors.dividerSoft, height: 1.0),
@@ -122,7 +124,7 @@ class LanguageSelectionBottomSheet extends ConsumerWidget {
                   onNext: onNext,
                   onTermination: onTermination,
                 ),
-            loadingBuilder: (context) => buildOptionsList(null),
+            loadingBuilder: (context) => buildOptionsList(null, loaded: false),
             builder: (context, selectedLang) => buildOptionsList(selectedLang),
           ),
         ],

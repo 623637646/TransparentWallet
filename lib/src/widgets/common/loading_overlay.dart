@@ -37,26 +37,24 @@ class GlobalLoadingOverlay extends ConsumerWidget {
 
     final tokens = DesignTheme.of(context);
 
-    return Stack(
-      children: [
-        // Absorbs all taps.
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {},
-            child: const SizedBox.expand(),
-          ),
-        ),
-        Positioned.fill(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 8.0, sigmaY: 8.0),
-            child: Container(
-              color: tokens.colors.canvas.withValues(alpha: 0.3),
+    // BlockSemantics hides the app underneath from screen readers, as a modal
+    // route does; the ModalBarrier swallows every pointer event.
+    return BlockSemantics(
+      child: Stack(
+        children: [
+          const Positioned.fill(child: ModalBarrier(dismissible: false)),
+          Positioned.fill(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 8.0, sigmaY: 8.0),
+              child: Container(
+                color: tokens.colors.canvas.withValues(alpha: 0.3),
+              ),
             ),
           ),
-        ),
-        const Center(child: ElegantSpinner()),
-      ],
+          // Its own layer, so the spinning does not repaint the blur each frame.
+          const Center(child: RepaintBoundary(child: ElegantSpinner())),
+        ],
+      ),
     );
   }
 }
@@ -92,11 +90,15 @@ class _ElegantSpinnerState extends State<ElegantSpinner>
   Widget build(BuildContext context) {
     final tokens = DesignTheme.of(context);
 
+    // Only the transform changes per frame; the boundary lets the arc be
+    // painted once and its layer reused at every angle.
     return RotationTransition(
       turns: _controller,
-      child: CustomPaint(
-        size: const Size(60.0, 60.0),
-        painter: _SpinnerPainter(color: tokens.colors.primary),
+      child: RepaintBoundary(
+        child: CustomPaint(
+          size: const Size(60.0, 60.0),
+          painter: _SpinnerPainter(color: tokens.colors.primary),
+        ),
       ),
     );
   }

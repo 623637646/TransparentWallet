@@ -94,13 +94,7 @@ class MyApp extends ConsumerWidget {
         ),
         home: home,
         builder: (context, child) {
-          return Stack(
-            children: [
-              // ignore: use_null_aware_elements
-              if (child != null) child,
-              const GlobalLoadingOverlay(),
-            ],
-          );
+          return Stack(children: [?child, const GlobalLoadingOverlay()]);
         },
       ),
     );

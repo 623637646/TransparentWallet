@@ -42,8 +42,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     try {
       final appContext = ref.appContext;
       await appContext.setAppMode(appMode: mode);
-    } catch (e, s) {
-      logger.e('Failed to set app mode', error: e, stackTrace: s);
+    } catch (error, stackTrace) {
+      logger.e('Failed to set app mode', error: error, stackTrace: stackTrace);
     }
   }
 
@@ -98,7 +98,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     icon: Icons.security_outlined,
                     titleKey: 'onboarding-title-3',
                     bodyKey: 'onboarding-body-3',
-                    isLastPage: true,
                   ),
                 ],
               ),
@@ -115,7 +114,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Actions with stable layout height and AnimatedSwitcher transition
+                  // Fixed height so the indicators don't jump when buttons appear.
                   SizedBox(
                     height: 124,
                     child: AnimatedSwitcher(
@@ -232,7 +231,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     required IconData icon,
     required String titleKey,
     required String bodyKey,
-    bool isLastPage = false,
   }) {
     final tokens = DesignTheme.of(context);
     return Padding(

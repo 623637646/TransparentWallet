@@ -129,12 +129,12 @@ class SettingsScreen extends ConsumerWidget {
                           ),
                           title: Row(
                             children: [
-                              const Icon(
+                              Icon(
                                 Icons.warning_amber_rounded,
-                                color: Color(0xFFFF385C),
+                                color: tokens.colors.danger,
                                 size: 28.0,
                               ),
-                              const SizedBox(width: 8.0),
+                              SizedBox(width: DesignTokens.spacing.xs),
                               LocalizedText(
                                 'settings-reset-warning-title',
                                 style: DesignTokens.typography.bodyStrong
@@ -166,7 +166,7 @@ class SettingsScreen extends ConsumerWidget {
                                 'settings-reset-warning-confirm',
                                 style: DesignTokens.typography.buttonUtility
                                     .copyWith(
-                                      color: const Color(0xFFFF385C),
+                                      color: tokens.colors.danger,
                                       fontWeight: FontWeight.w600,
                                     ),
                               ),

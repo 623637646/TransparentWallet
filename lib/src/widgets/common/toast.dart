@@ -24,9 +24,11 @@ class Toast {
           child: Stack(
             children: [
               Positioned(
-                top: MediaQuery.of(context).padding.top + 16.0,
-                left: 16.0,
-                right: 16.0,
+                top:
+                    MediaQuery.of(context).padding.top +
+                    DesignTokens.spacing.md,
+                left: DesignTokens.spacing.md,
+                right: DesignTokens.spacing.md,
                 child: Align(
                   alignment: Alignment.topCenter,
                   child: Material(
@@ -95,7 +97,7 @@ class _ToastWidgetState extends ConsumerState<_ToastWidget>
       end: 1.0,
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeIn));
 
-    // Resolve text using the FFI Context and start timer
+    // Resolve the text, then start the dismiss timer.
     final appContext = ref.read(appContextProvider).value;
     if (appContext != null) {
       _subFuture = appContext.lookUpText(
@@ -120,7 +122,7 @@ class _ToastWidgetState extends ConsumerState<_ToastWidget>
   }
 
   void _startTimer(String resolvedText) {
-    // Dynamic duration based on text length: base 1500ms + 40ms per character, capped at 4000ms.
+    // 1500 ms + 40 ms per character, capped at 4000 ms.
     final int durationMs = (1500 + resolvedText.length * 40).clamp(1500, 4000);
     _timer = Timer(Duration(milliseconds: durationMs), () {
       if (mounted) {

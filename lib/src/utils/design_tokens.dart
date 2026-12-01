@@ -82,6 +82,7 @@ class ColorTokens {
     surfaceChipTranslucent: Color(0xFFDDDDDD),
     onPrimary: Color(0xFFFFFFFF),
     onDark: Color(0xFFFFFFFF),
+    danger: Color(0xFFFF385C),
   );
 
   // Cold / Unselected (xAI Cosmic Monochrome)
@@ -107,6 +108,7 @@ class ColorTokens {
     surfaceChipTranslucent: Color(0xFF363A3F),
     onPrimary: Color(0xFF0A0A0A),
     onDark: Color(0xFFFFFFFF),
+    danger: Color(0xFFFF385C),
   );
 
   final Color primary;
@@ -131,6 +133,9 @@ class ColorTokens {
   final Color onPrimary;
   final Color onDark;
 
+  /// Destructive / error accent (warning icons, error messages, "reset" CTAs).
+  final Color danger;
+
   const ColorTokens({
     required this.primary,
     required this.primaryFocus,
@@ -153,6 +158,7 @@ class ColorTokens {
     required this.surfaceChipTranslucent,
     required this.onPrimary,
     required this.onDark,
+    required this.danger,
   });
 }
 
@@ -696,5 +702,6 @@ class DesignTheme extends InheritedWidget {
   }
 
   @override
-  bool updateShouldNotify(DesignTheme oldWidget) => tokens != oldWidget.tokens;
+  bool updateShouldNotify(DesignTheme oldWidget) =>
+      tokens.mode != oldWidget.tokens.mode;
 }

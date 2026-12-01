@@ -2,10 +2,14 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:janus_wallet/src/rust/utils/bridge_helper.dart';
 import 'package:janus_wallet/src/utils/logger.dart';
 
-/// A custom FFI handler that intercepts all Dart-Rust calls to log their inputs,
-/// execution durations, and return values or exceptions.
+/// FRB handler that logs every Dart→Rust call: arguments (sensitive ones
+/// masked), duration and result/exception. Stream subscriptions are skipped.
+///
+/// ```dart
+/// await RustLib.init(handler: CustomLoggingHandler());
+/// ```
 class CustomLoggingHandler extends BaseHandler {
-  /// Helper to sanitize and mask sensitive arguments (e.g., PINs or keys) before logging.
+  /// Replaces values whose argument name contains a sensitive keyword.
   Map<String, dynamic> _maskArguments(Map<String, dynamic> argMap) {
     const sensitiveKeys = {
       'pin',

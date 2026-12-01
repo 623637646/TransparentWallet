@@ -2,6 +2,7 @@ use futures::future::BoxFuture;
 use std::sync::Arc;
 use thiserror::Error;
 
+/// Errors reported by the host's secure storage (Keychain / Keystore).
 #[derive(Error, Debug)]
 pub enum SecureStorageError {
     #[error("Read failed: {0}")]
@@ -14,34 +15,55 @@ pub enum SecureStorageError {
     CleanFailed(String),
 }
 
+/// Key/value store for small secrets (device secret, PIN failure counter).
+///
+/// Implemented by [`SecureStorageManager`] in production and by a mock in
+/// tests.
 pub trait SecureStorage {
+    /// Stores `data` under `key`; `None` deletes the key.
     fn write(
         &self,
         key: String,
         data: Option<Vec<u8>>,
     ) -> impl Future<Output = Result<(), SecureStorageError>>;
 
+    /// Returns the value for `key`, or `None` if absent.
     fn read(
         &self,
         key: String,
     ) -> impl Future<Output = Result<Option<Vec<u8>>, SecureStorageError>>;
 
+    /// Deletes every key owned by the app.
     fn clean(&self) -> impl Future<Output = Result<(), SecureStorageError>>;
 }
 
+/// Host callback: `(key, Some(data))` writes, `(key, None)` deletes.
 pub type SecureStorageWriter = Arc<
     dyn Fn(String, Option<Vec<u8>>) -> BoxFuture<'static, Result<(), SecureStorageError>>
         + Send
         + Sync,
 >;
 
+/// Host callback: reads `key`.
 pub type SecureStorageReader = Arc<
     dyn Fn(String) -> BoxFuture<'static, Result<Option<Vec<u8>>, SecureStorageError>> + Send + Sync,
 >;
 
+/// Host callback: deletes all keys.
 pub type SecureStorageCleaner =
     Arc<dyn Fn() -> BoxFuture<'static, Result<(), SecureStorageError>> + Send + Sync>;
 
+/// [`SecureStorage`] that forwards to the host-provided closures.
+///
+/// ```
+/// use rust_wallet::managers::secure_storage::{SecureStorageError, SecureStorageWriter};
+/// use std::sync::Arc;
+///
+/// // A writer that rejects everything; readers/cleaners follow the same shape.
+/// let writer: SecureStorageWriter = Arc::new(|key, _data| {
+///     Box::pin(async move { Err(SecureStorageError::WriteFailed(format!("{key}: read-only"))) })
+/// });
+/// ```
 #[derive(Clone)]
 pub struct SecureStorageManager {
     writer: SecureStorageWriter,
@@ -88,6 +110,7 @@ impl SecureStorage for SecureStorageManager {
     }
 }
 
+/// In-memory [`SecureStorage`] with optional injected failures, for tests.
 #[cfg(test)]
 pub(crate) mod mock_secure_storage {
     use super::*;

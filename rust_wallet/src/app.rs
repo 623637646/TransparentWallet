@@ -15,6 +15,35 @@ use bon::bon;
 use rx_rust::observable::ObservableExt;
 use std::path::PathBuf;
 
+/// Top-level container owning every manager and their shared dependencies.
+///
+/// Build it with the generated builder (`bon`). All secure-storage
+/// operations are delegated to closures supplied by the host (Dart).
+///
+/// ```no_run
+/// use rust_wallet::app::WalletApp;
+/// use rust_wallet::managers::app_mode::entities::AppMode;
+/// use rust_wallet::managers::secure_storage::{
+///     SecureStorageCleaner, SecureStorageReader, SecureStorageWriter,
+/// };
+/// use std::sync::Arc;
+///
+/// # async fn example() -> Result<(), rust_wallet::error::WalletError> {
+/// let writer: SecureStorageWriter = Arc::new(|_key, _data| Box::pin(async { Ok(()) }));
+/// let reader: SecureStorageReader = Arc::new(|_key| Box::pin(async { Ok(None) }));
+/// let cleaner: SecureStorageCleaner = Arc::new(|| Box::pin(async { Ok(()) }));
+///
+/// let app = WalletApp::builder()
+///     .working_dir("/path/to/app/data".into())
+///     .secure_storage_writer(writer)
+///     .secure_storage_reader(reader)
+///     .secure_storage_cleaner(cleaner)
+///     .build()
+///     .await?;
+///
+/// app.app_mode_manager.set_app_mode(AppMode::ColdWallet).await?;
+/// # Ok(()) }
+/// ```
 pub struct WalletApp {
     db_manager: DBManager,
     secure_storage_manager: SecureStorageManager,
@@ -26,6 +55,8 @@ pub struct WalletApp {
 
 #[bon]
 impl WalletApp {
+    /// Opens the database under `working_dir`, loads persisted state into every
+    /// manager and starts listening for the PIN-exhaustion reset signal.
     #[builder]
     pub async fn new(
         working_dir: PathBuf,
@@ -87,6 +118,8 @@ impl WalletApp {
         })
     }
 
+    /// Wipes secure storage and the database, then notifies every manager so
+    /// their observables emit default values. Irreversible.
     pub async fn reset_app(&self) -> Result<(), WalletError> {
         do_reset_app(&self.secure_storage_manager, &self.db_manager).await
     }

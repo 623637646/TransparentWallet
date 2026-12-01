@@ -1,5 +1,9 @@
 use rand::Rng;
 
+/// Fills an `N`-byte array from the thread-local CSPRNG.
+///
+/// Used for AES-GCM nonces (12 bytes) and KDF salts (16 bytes); the length is
+/// inferred from the call site.
 pub(crate) fn generate_nonce<const N: usize>() -> [u8; N] {
     let mut key = [0u8; N];
     rand::rng().fill_bytes(&mut key);

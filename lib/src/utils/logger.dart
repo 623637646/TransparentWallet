@@ -1,20 +1,27 @@
 import 'dart:io';
+
 import 'package:janus_wallet/src/rust/api/context.dart';
 import 'package:logger/logger.dart';
 
+/// App-wide logger. Prints only in debug builds (default `DevelopmentFilter`).
+///
+/// ```dart
+/// logger.i('App context initialized');
+/// logger.e('Reset failed', error: error, stackTrace: stackTrace);
+/// ```
 final Logger logger = Logger(
   printer: PrettyPrinter(
-    methodCount: 0, // Number of method calls to be displayed
-    errorMethodCount: 8, // Number of method calls if stacktrace is provided
-    lineLength: 120, // Width of the output
-    colors: !Platform
-        .isIOS, // Colorful log messages. Disable for iOS due to this issues: https://github.com/flutter/flutter/issues/20663
-    printEmojis: true, // Print an emoji for each log message
-    // Should each log print contain a timestamp
+    methodCount: 0,
+    errorMethodCount: 8,
+    lineLength: 120,
+    // Disabled on iOS: https://github.com/flutter/flutter/issues/20663
+    colors: !Platform.isIOS,
+    printEmojis: true,
     dateTimeFormat: DateTimeFormat.onlyTimeAndSinceStart,
   ),
 );
 
+/// Sink for Rust log records; passed as `logger:` to `initContext`.
 void logFromRust(LogEntry logEntry) {
   final message = '[${logEntry.tag}] ${logEntry.msg}';
   final time = DateTime.fromMillisecondsSinceEpoch(

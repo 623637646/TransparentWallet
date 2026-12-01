@@ -8,6 +8,7 @@ use std::convert::Infallible;
 use std::num::NonZeroUsize;
 use std::{future::Future, pin::Pin, sync::Arc};
 
+/// FRB entry point, run once by `RustLib.init()`. Enables panic backtraces.
 #[flutter_rust_bridge::frb(init)]
 pub async fn init_rust() {
     std::env::set_var("RUST_BACKTRACE", "1");
@@ -38,6 +39,21 @@ pub enum _LogLevel {
     Error,
 }
 
+/// Boots the Rust core and returns the [`Context`] every other API hangs off.
+///
+/// Dart supplies the log sink and the secure-storage callbacks; a callback
+/// reports failure by returning an error message (`Some(msg)`), success by
+/// returning `null`.
+///
+/// ```dart
+/// final context = await initContext(
+///   workingDir: await getDatabasesPath(),
+///   logger: logFromRust,
+///   secureStorageWriter: (key, data) async { /* write or delete */ return null; },
+///   secureStorageReader: (key) async => (bytesOrNull, null),
+///   secureStorageCleaner: () async => null,
+/// );
+/// ```
 pub async fn init_context(
     working_dir: String,
     logger: impl Fn(LogEntry) -> DartFnFuture<()> + Send + 'static,
@@ -110,6 +126,8 @@ pub async fn init_context(
     Ok(context)
 }
 
+/// Opaque handle to the running wallet core. Obtain it from [`init_context`];
+/// on the Dart side it is provided by `appContextProvider`.
 #[flutter_rust_bridge::frb(opaque)]
 pub struct Context {
     pub(crate) wallet_app: WalletApp,
@@ -117,6 +135,12 @@ pub struct Context {
 }
 
 impl Context {
+    /// Wipes secure storage and the database. Irreversible; the app mode
+    /// stream then emits `AppMode.init`.
+    ///
+    /// ```dart
+    /// await ref.appContext.resetApp();
+    /// ```
     pub async fn reset_app(&self) -> anyhow::Result<()> {
         self.wallet_app.reset_app().await?;
         Ok(())

@@ -49,6 +49,7 @@ type NegotiatedLanguage = fluent_langneg::LanguageIdentifier;
 /// no conversion between them, so crossing from one to the other goes through a string.
 type LookupLanguage = fluent_templates::LanguageIdentifier;
 
+/// Errors from [`LocalizationManager::lookup`].
 #[derive(Error, Debug)]
 pub enum LocalizationError {
     #[error("Localization text not found for id: {0}")]
@@ -75,9 +76,33 @@ pub type LanguageObservable = SubjectObservable<LanguageSubject>;
 pub type TextLookup =
     SendBoxedObservable<'static, 'static, 'static, String, LocalizationError, Shared>;
 
+/// Resolves text ids to localized strings, reactively.
+///
+/// The effective language is the user's explicit choice, or else the best
+/// match between the system locales and the bundled `locales/` (fallback
+/// `en`). Every [`lookup`](Self::lookup) stream re-emits when it changes.
+///
+/// ```no_run
+/// # use rust_wallet::{app::WalletApp, managers::localization::entities::Language};
+/// # use rx_rust::observable::ObservableExt;
+/// # use std::collections::HashMap;
+/// # async fn example(app: &WalletApp) -> Result<(), rust_wallet::error::WalletError> {
+/// let i18n = &app.localization_manager;
+/// i18n.set_supported_system_languages(vec!["zh-CN".into(), "en".into()]);
+///
+/// let args = HashMap::from([("attempts".to_string(), "2".to_string())]);
+/// let _sub = i18n
+///     .lookup("pin-incorrect".into(), Some(args))
+///     .subscribe_with_callback(|text| println!("{text}"), |_| {});
+///
+/// i18n.set_language(Some(Language::English)).await?; // stream re-emits in English
+/// # Ok(()) }
+/// ```
 pub struct LocalizationManager<R> {
     repository: R,
+    /// User-selected language; `None` = follow `system_language`.
     language: LanguageSubject,
+    /// Locales reported by the host, most preferred first.
     system_language: SystemLanguageSubject,
     _subscription: ResetSubscription,
 }
@@ -100,10 +125,12 @@ where
         })
     }
 
+    /// The user's explicit choice (`None` = system).
     pub fn language(&self) -> LanguageObservable {
         self.language.clone().into_observable()
     }
 
+    /// Persists the user's choice and updates the effective language.
     pub async fn set_language(&self, language: Option<Language>) -> Result<(), RepositoryError> {
         let mut model = localization::Model::default();
         model.language = language.clone();
@@ -115,6 +142,8 @@ where
         Ok(())
     }
 
+    /// Updates the host locales (BCP-47 tags, most preferred first).
+    /// Unparseable tags are ignored.
     pub fn set_supported_system_languages(&self, languages: Vec<String>) {
         let _ = self.system_language.clone().on_next(
             languages
@@ -130,6 +159,9 @@ where
     /// Each lookup subscribes both subjects on its own rather than sharing one cached effective
     /// language, so a language change negotiates once per live lookup. Negotiation is cheap, and
     /// both subjects are multicast already, so nothing has to be kept alive in between.
+    ///
+    /// Errors with [`LocalizationError::LocalizationTextNotFound`] if the id is missing in both
+    /// the effective and fallback language.
     pub fn lookup(&self, text_id: String, args: Option<HashMap<String, String>>) -> TextLookup {
         let system_language = self.system_language.clone();
         // Converted once here, not on every language change inside the pipeline.

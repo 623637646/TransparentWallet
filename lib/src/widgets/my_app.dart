@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../rust/api/app_mode.dart';
 import '../rust/utils/never.dart';
 import '../utils/app_context.dart';
@@ -11,11 +13,12 @@ import 'onboarding_screen.dart';
 import 'cold_wallet_home.dart';
 import 'hot_wallet_home.dart';
 
-/// The root widget of the Janus Wallet application.
+/// Root widget: waits for [appContextProvider], then renders the
+/// `MaterialApp` for the current [AppMode] and animates mode switches.
 ///
-/// It initializes the application context and dynamically switches between
-/// operating modes (Cold Wallet, Hot Wallet, or Onboarding/Initialization)
-/// with a radial transition animation.
+/// ```dart
+/// runApp(const ProviderScope(child: MyApp()));
+/// ```
 class MyApp extends ConsumerWidget {
   const MyApp({super.key});
 
@@ -57,7 +60,7 @@ class MyApp extends ConsumerWidget {
     );
   }
 
-  /// Builds a [Widget] representing the entry page for the given [AppMode].
+  /// Home page for [mode].
   static Widget _buildPageForMode(AppMode mode) {
     switch (mode) {
       case AppMode.init:
@@ -69,12 +72,13 @@ class MyApp extends ConsumerWidget {
     }
   }
 
-  /// Helper to build the application container configured for the given [AppMode].
+  /// Full app (theme + `MaterialApp` + home) for [mode].
   static Widget _buildAppForMode(AppMode mode) {
     return _buildApp(mode: mode, home: _buildPageForMode(mode));
   }
 
-  /// Builds the top-level [MaterialApp] wrapped in the mode's [DesignTheme].
+  /// `DesignTheme` → `MaterialApp` → [home], with [GlobalLoadingOverlay] on top.
+  /// Keyed per mode so both apps can coexist during the reveal animation.
   static Widget _buildApp({required AppMode mode, required Widget home}) {
     final tokens = DesignTokens.of(mode);
     return DesignTheme(
@@ -101,7 +105,7 @@ class MyApp extends ConsumerWidget {
   }
 }
 
-/// A screen displayed when the application fails to bootstrap or encounters FFI stream errors.
+/// Shown when the Rust core fails to start. Not localized: Rust is down.
 class _BootstrapErrorScreen extends StatelessWidget {
   final String message;
 
@@ -128,7 +132,8 @@ class _BootstrapErrorScreen extends StatelessWidget {
   }
 }
 
-/// Switcher widget that animates app mode transitions using a radial reveal.
+/// Cross-fades between modes with a circular reveal: the old app stays
+/// underneath (input disabled) while the new one expands from the center.
 class AppModeRevealSwitcher extends StatefulWidget {
   final AppMode mode;
 
@@ -209,7 +214,7 @@ class _AppModeRevealSwitcherState extends State<AppModeRevealSwitcher>
   }
 }
 
-/// A clipper that shapes a child into an expanding circle, providing a radial reveal effect.
+/// Clips to a centered circle whose radius grows with [fraction] (0–1).
 class RadialRevealClipper extends CustomClipper<Path> {
   final double fraction;
 

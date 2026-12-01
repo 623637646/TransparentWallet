@@ -19,6 +19,7 @@ use std::{
 use thiserror::Error;
 use tokio::sync::RwLock;
 
+/// Errors from the SQLite repository.
 #[derive(Error, Debug)]
 pub enum RepositoryError {
     #[error("Database error: {0}")]
@@ -41,7 +42,12 @@ pub type ResetNotify = SubjectObservable<PublishSubject<'static, (), Infallible,
 /// nothing and follows the subject if it ever changes.
 pub type ResetSubscription = DisposeOnDrop<<ResetNotify as ObservableTypes>::Disposal>;
 
+/// Persistence abstraction used by the managers.
+///
+/// Every managed table holds exactly one row (`id = 0`), hence the
+/// `*_unique` helpers. `reset` wipes everything and emits on `reset_notify`.
 pub trait Repository {
+    /// Reads the single row of `T`, or `T::Model::default()` if absent.
     fn read_unique<T>(
         &self,
     ) -> impl Future<Output = Result<T::Model, RepositoryError>> + Send + 'static
@@ -51,6 +57,7 @@ pub trait Repository {
         T::ActiveModel: Send,
         <T::PrimaryKey as PrimaryKeyTrait>::ValueType: From<u8>;
 
+    /// Upserts the single row of `T`.
     fn write_unique<T>(
         &self,
         model: T::Model,
@@ -60,9 +67,14 @@ pub trait Repository {
         T::Model: IntoActiveModel<T::ActiveModel>,
         T::ActiveModel: Send;
 
+    /// Deletes all data and re-creates the schema.
     fn reset(&self) -> impl Future<Output = Result<(), RepositoryError>> + Send + 'static;
 
+    /// Emits `()` after every successful [`reset`](Self::reset).
     fn reset_notify(&self) -> ResetNotify;
+
+    /// Convenience: push `T::default()` into `target` whenever a reset happens.
+    /// Managers use it to reset their `BehaviorSubject`s.
 
     fn reset_default_when_reset_notify<T>(
         &self,
@@ -80,6 +92,7 @@ pub trait Repository {
     }
 }
 
+/// SQLite-backed [`Repository`]. Cheap to clone (shared connection).
 #[derive(Clone)]
 pub struct DBManager {
     connection: Arc<RwLock<DatabaseConnection>>,
@@ -90,6 +103,7 @@ pub struct DBManager {
 const DB_NAME: &str = "wallet.db";
 
 impl DBManager {
+    /// Opens (or creates) `<working_path>/wallet.db` and syncs the schema.
     pub(crate) async fn new(working_path: PathBuf) -> Result<Self, RepositoryError> {
         let connection = DBManager::connect_db(Some(&working_path)).await?;
         Ok(Self {
@@ -134,6 +148,7 @@ impl DBManager {
         Ok(connection)
     }
 
+    /// In-memory database for tests.
     #[cfg(test)]
     pub(crate) async fn new_memory_db() -> Result<Self, RepositoryError> {
         let connection = DBManager::connect_db(None).await?;

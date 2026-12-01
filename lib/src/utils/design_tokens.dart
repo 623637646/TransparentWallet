@@ -1,8 +1,22 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:janus_wallet/src/rust/api/app_mode.dart';
 
-/// Centralized design tokens governing colors, spacing, typography,
-/// border radius, and component-specific styling matching DESIGN.md.
+/// Design tokens from DESIGN.md. Colors and component styles depend on the
+/// [AppMode]; spacing, radii and typography are static.
+///
+/// Widgets must read tokens instead of hard-coding values:
+///
+/// ```dart
+/// final tokens = DesignTheme.of(context);
+/// Container(
+///   padding: EdgeInsets.all(DesignTokens.spacing.md),
+///   decoration: BoxDecoration(
+///     color: tokens.colors.surfaceTile1,
+///     borderRadius: DesignTokens.rounded.md,
+///   ),
+///   child: Text('…', style: DesignTokens.typography.body),
+/// );
+/// ```
 class DesignTokens {
   final AppMode mode;
   final ColorTokens colors;
@@ -30,7 +44,7 @@ class DesignTokens {
   static const TypographyTokens typography = TypographyTokens();
 }
 
-/// Constant spacing tokens following the 8px base grid system.
+/// Spacing scale (logical pixels).
 class SpacingTokens {
   const SpacingTokens();
 
@@ -44,7 +58,7 @@ class SpacingTokens {
   final double section = 80.0;
 }
 
-/// Constant border radius tokens.
+/// Border-radius scale. `pill` and `full` are aliases.
 class RoundedTokens {
   const RoundedTokens();
 
@@ -57,9 +71,9 @@ class RoundedTokens {
   final BorderRadius full = const BorderRadius.all(Radius.circular(9999.0));
 }
 
-/// Color tokens resolved dynamically based on wallet mode.
+/// Mode-specific palette; see [DesignTokens.of] for the mapping.
 class ColorTokens {
-  // Hot Wallet (Airbnb Rausch)
+  /// Hot Wallet — light canvas with Rausch red accents.
   static const ColorTokens hot = ColorTokens(
     primary: Color(0xFFFF385C),
     primaryFocus: Color(0xFFE00B41),
@@ -85,7 +99,7 @@ class ColorTokens {
     danger: Color(0xFFFF385C),
   );
 
-  // Cold / Unselected (xAI Cosmic Monochrome)
+  /// Cold Wallet and onboarding — near-black canvas, white accents.
   static const ColorTokens cold = ColorTokens(
     primary: Color(0xFFFFFFFF),
     primaryFocus: Color(0xFFFAFAF7),
@@ -162,7 +176,7 @@ class ColorTokens {
   });
 }
 
-/// Constant typography tokens based on SF Pro Display and SF Pro Text.
+/// Text styles (SF Pro). Combine with a color via `copyWith`.
 class TypographyTokens {
   const TypographyTokens();
 
@@ -489,7 +503,20 @@ class FooterTokens {
   });
 }
 
-/// Component tokens resolved dynamically based on color tokens.
+/// Ready-made component styles built from the active [ColorTokens].
+///
+/// ```dart
+/// final btn = DesignTheme.of(context).components.buttonPrimary;
+/// ElevatedButton(
+///   style: ElevatedButton.styleFrom(
+///     backgroundColor: btn.backgroundColor,
+///     foregroundColor: btn.textColor,
+///     shape: RoundedRectangleBorder(borderRadius: btn.borderRadius),
+///   ),
+///   onPressed: () {},
+///   child: const Text('Continue'),
+/// );
+/// ```
 class ComponentTokens {
   final ColorTokens colors;
 
@@ -689,11 +716,19 @@ class ComponentTokens {
   );
 }
 
+/// Provides the active [DesignTokens] to the subtree. `MyApp` places one
+/// above each mode's `MaterialApp`.
 class DesignTheme extends InheritedWidget {
   final DesignTokens tokens;
 
   const DesignTheme({super.key, required this.tokens, required super.child});
 
+  /// The nearest tokens. Rebuilds the caller when the app mode changes.
+  ///
+  /// ```dart
+  /// final tokens = DesignTheme.of(context);
+  /// Icon(Icons.settings, color: tokens.colors.ink);
+  /// ```
   static DesignTokens of(BuildContext context) {
     final DesignTheme? result = context
         .dependOnInheritedWidgetOfExactType<DesignTheme>();

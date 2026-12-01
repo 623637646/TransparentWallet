@@ -23,6 +23,7 @@ use std::convert::Infallible;
 use thiserror::Error;
 use zeroize::Zeroize;
 
+/// State-machine violations (e.g. verifying before a PIN exists).
 #[derive(Error, Debug)]
 pub enum PinError {
     #[error("Create pin when has pin")]
@@ -41,9 +42,12 @@ pub enum PinError {
     CorruptedSecretContext,
 }
 
+/// Outcome of a PIN check.
 pub enum PinAttemptResult {
     Success,
-    Failed(u8), // remaining attempts, 0 means the app is reset.
+    /// Wrong PIN; carries the remaining attempts. `0` means the limit was
+    /// hit and a full app reset has been triggered.
+    Failed(u8),
 }
 
 /// What [`PinManager::app_reset_required`] returns: the reset subject's observable side only.
@@ -74,6 +78,26 @@ const KEY_NAME_NUMBER_OF_PIN_FAILED: &str = "number_of_pin_failed";
 /// How many failed PIN attempts in a row trigger a full app reset.
 const TOTAL_ATTEMPTS: u8 = 3;
 
+/// Creates, verifies and rotates the user's PIN.
+///
+/// The PIN never touches disk: it locks a [`SecretContext`] stored in the
+/// database, mixed with a random device secret held in secure storage.
+/// After `TOTAL_ATTEMPTS` (3) consecutive failures an app reset is requested.
+///
+/// ```no_run
+/// # use rust_wallet::{app::WalletApp, managers::pin::manager::PinAttemptResult};
+/// # async fn example(app: &WalletApp) -> Result<(), rust_wallet::error::WalletError> {
+/// let pin = &app.pin_manager;
+/// pin.create(b"123456").await?;
+///
+/// match pin.verify_pin(b"000000").await? {
+///     PinAttemptResult::Success => println!("unlocked"),
+///     PinAttemptResult::Failed(left) => println!("{left} attempts left"),
+/// }
+///
+/// pin.update_pin(b"123456", b"654321").await?;
+/// # Ok(()) }
+/// ```
 pub struct PinManager<R, S> {
     repository: R,
     secure_storage: S,
@@ -111,6 +135,7 @@ where
         })
     }
 
+    /// Returns the device secret, generating and storing one on first use.
     async fn device_secret(&self) -> Result<Vec<u8>, SecureStorageError> {
         let device_secret = self
             .secure_storage
@@ -174,10 +199,14 @@ where
             .await
     }
 
+    /// Emits once per PIN exhaustion; [`crate::app::WalletApp`] reacts by
+    /// wiping all data.
     pub(crate) fn app_reset_required(&self) -> AppResetRequired {
         self.app_reset_required.clone().into_observable()
     }
 
+    /// Whether a PIN is set; replays the latest value.
+    ///
     /// Derived from the secret context rather than kept beside it, so it cannot miss a way the
     /// context changes.
     pub fn has_pin(&self) -> HasPin {
@@ -187,6 +216,8 @@ where
             .map(is_pin_set as fn(_) -> _)
     }
 
+    /// Sets the initial PIN. Errors with [`PinError::CreatePinWhenHasPin`]
+    /// if one exists.
     pub async fn create(&self, pin: &[u8]) -> Result<(), WalletError> {
         if self.secret_context.value().is_some() {
             return Err(PinError::CreatePinWhenHasPin.into());
@@ -203,6 +234,7 @@ where
         Ok(())
     }
 
+    /// Removes the PIN, the device secret and the failure counter.
     pub async fn delete_pin(&self) -> Result<(), WalletError> {
         if self.secret_context.value().is_none() {
             return Err(PinError::DeletePinWhenNoPin.into());
@@ -218,6 +250,7 @@ where
         Ok(())
     }
 
+    /// Replaces the PIN. A wrong `old_pin` counts as a failed attempt.
     pub async fn update_pin(
         &self,
         old_pin: &[u8],
@@ -243,6 +276,7 @@ where
         Ok(PinAttemptResult::Success)
     }
 
+    /// Checks `pin`; success resets the failure counter.
     pub async fn verify_pin(&self, pin: &[u8]) -> Result<PinAttemptResult, WalletError> {
         let Some(secret_context) = self.secret_context.value() else {
             return Err(PinError::VerifyPinWhenNoPin.into());

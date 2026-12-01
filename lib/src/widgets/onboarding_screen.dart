@@ -14,6 +14,8 @@ import 'common/language_selection_bottom_sheet.dart';
 import 'common/localized_text.dart';
 import 'common/rust_stream_builder.dart';
 
+/// First-run carousel shown while the app mode is [AppMode.init]. The last
+/// page lets the user pick Cold or Hot Wallet, which switches the whole app.
 class OnboardingScreen extends ConsumerStatefulWidget {
   const OnboardingScreen({super.key});
 
@@ -38,6 +40,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     });
   }
 
+  /// Persists the chosen mode; `MyApp` reacts by swapping the root widget.
   Future<void> _selectAppMode(AppMode mode) async {
     try {
       final appContext = ref.appContext;
@@ -54,7 +57,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final btnSecondary = tokens.components.buttonSecondaryPill;
 
     return Scaffold(
-      backgroundColor: tokens.colors.canvas, // Canvas color
+      backgroundColor: tokens.colors.canvas,
       body: SafeArea(
         child: Column(
           children: [
@@ -134,7 +137,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                               key: const ValueKey('mode_buttons'),
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                // Cold Wallet Button (Primary Ink Black Pill)
                                 SizedBox(
                                   width: double.infinity,
                                   height: 54,
@@ -162,7 +164,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                   ),
                                 ),
                                 const SizedBox(height: 16.0),
-                                // Hot Wallet Button (Secondary White Pill with soft border/shadow)
                                 SizedBox(
                                   width: double.infinity,
                                   height: 54,
@@ -196,7 +197,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   ),
                   const SizedBox(height: 24.0),
 
-                  // Page Indicators below the action buttons
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: List.generate(
@@ -208,10 +208,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         width: _currentPage == index ? 24.0 : 8.0,
                         decoration: BoxDecoration(
                           color: _currentPage == index
-                              ? tokens
-                                    .colors
-                                    .primary // active indicator
-                              : tokens.colors.surfaceChipTranslucent, // inactive indicator
+                              ? tokens.colors.primary
+                              : tokens.colors.surfaceChipTranslucent,
                           borderRadius: BorderRadius.circular(4.0),
                         ),
                       ),
@@ -226,6 +224,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     );
   }
 
+  /// One carousel page: animated icon, title, body.
   Widget _buildSlide({
     required int pageIndex,
     required IconData icon,
@@ -240,15 +239,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              // Large Geometric Icon with premium looping micro-animation
               OnboardingAnimatedIcon(
                 pageIndex: pageIndex,
                 isActive: _currentPage == pageIndex,
                 icon: icon,
               ),
               SizedBox(height: DesignTokens.spacing.xxl),
-
-              // Title Header
               LocalizedText(
                 titleKey,
                 textAlign: TextAlign.center,
@@ -257,8 +253,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 ),
               ),
               const SizedBox(height: 16.0),
-
-              // Description Body
               LocalizedText(
                 bodyKey,
                 textAlign: TextAlign.center,
@@ -273,6 +267,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     );
   }
 
+  /// Label for the language chip. For "system" it mirrors Rust's negotiation
+  /// (first `zh*`/`en*` locale wins, default English).
   String _getActiveLanguageName(Language? selectedLang) {
     if (selectedLang == Language.chinese) {
       return '简体中文';
@@ -292,6 +288,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     }
   }
 
+  /// Top-right chip showing the active language; opens the language sheet.
   Widget _buildLanguageButton(BuildContext context) {
     final tokens = DesignTheme.of(context);
 
@@ -336,6 +333,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 }
 
+/// Circular icon badge; pages 1 (cold: slow spin + breathe) and 2 (hot:
+/// pulsing ring) animate while [isActive], the others are static.
 class OnboardingAnimatedIcon extends StatefulWidget {
   final int pageIndex;
   final bool isActive;
@@ -370,9 +369,9 @@ class _OnboardingAnimatedIconState extends State<OnboardingAnimatedIcon>
   Duration _getDuration() {
     switch (widget.pageIndex) {
       case 1:
-        return const Duration(milliseconds: 12000); // Cold: slow rotate
+        return const Duration(milliseconds: 12000); // cold: one slow turn
       case 2:
-        return const Duration(milliseconds: 2000); // Hot: pulsing ripple
+        return const Duration(milliseconds: 2000); // hot: one pulse
       default:
         return const Duration(seconds: 2);
     }

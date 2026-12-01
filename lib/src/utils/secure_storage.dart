@@ -1,9 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:janus_wallet/src/utils/logger.dart';
 
+/// Keychain / Keystore access exposed as the three closures `initContext`
+/// expects. Values are base64-encoded; a closure returns an error message on
+/// failure and `null` on success.
+///
+/// ```dart
+/// final storage = SecureStorageManager();
+/// final context = await initContext(
+///   workingDir: dir,
+///   logger: logFromRust,
+///   secureStorageWriter: storage.writer(),
+///   secureStorageReader: storage.reader(),
+///   secureStorageCleaner: storage.cleaner(),
+/// );
+/// ```
 class SecureStorageManager {
   final _storage = FlutterSecureStorage(
     iOptions: IOSOptions(
@@ -22,6 +37,7 @@ class SecureStorageManager {
     ),
   );
 
+  /// `(key, data)` writes; `(key, null)` deletes.
   FutureOr<String?> Function(String, Uint8List?) writer() {
     return (key, data) async {
       try {
@@ -42,6 +58,7 @@ class SecureStorageManager {
     };
   }
 
+  /// Returns `(value, null)` — `value` is `null` when the key is absent.
   FutureOr<(Uint8List?, String?)> Function(String) reader() {
     return (key) async {
       try {
@@ -59,6 +76,7 @@ class SecureStorageManager {
     };
   }
 
+  /// Deletes every key stored by this app.
   FutureOr<String?> Function() cleaner() {
     return () async {
       try {

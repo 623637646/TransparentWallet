@@ -1,13 +1,19 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:janus_wallet/src/rust/utils/bridge_helper.dart';
 import 'package:janus_wallet/src/utils/app_context.dart';
 import 'package:janus_wallet/src/utils/design_tokens.dart';
 
-/// Reusable floating top Toast notification component.
+/// Non-blocking notification that slides in from the top and auto-dismisses
+/// (1.5–4 s depending on text length).
+///
+/// ```dart
+/// Toast.show(context, 'pin-create-success');
+/// ```
 class Toast {
-  /// Displays a floating non-blocking Toast near the top of the screen.
+  /// Shows the localized [textId] in the nearest [Overlay].
   static void show(
     BuildContext context,
     String textId, {
@@ -19,8 +25,7 @@ class Toast {
     entry = OverlayEntry(
       builder: (context) {
         return IgnorePointer(
-          ignoring:
-              true, // Toast is purely visual and does not block touch events.
+          ignoring: true,
           child: Stack(
             children: [
               Positioned(

@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:collection/collection.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +7,7 @@ import 'package:janus_wallet/src/rust/api/context.dart';
 import 'package:janus_wallet/src/rust/utils/bridge_helper.dart';
 import 'package:janus_wallet/src/utils/app_context.dart';
 
-/// A builder signature for the Rust FFI bridge subscription.
+/// Starts a Rust `*_stream` subscription, wiring the given callbacks.
 typedef SubscriptionBuilder<T, E extends Object> =
     Future<BridgeSubscription> Function(
       Context context,
@@ -14,33 +15,42 @@ typedef SubscriptionBuilder<T, E extends Object> =
       FutureOr<void> Function(E?) onTermination,
     );
 
-/// A builder signature for generating the child widget based on the active stream data.
+/// Builds the child for the latest stream value.
 typedef ValueWidgetBuilder<T> = Widget Function(BuildContext context, T data);
 
-/// A common widget that simplifies subscribing to Rust FFI observable streams
-/// and reactively rendering child widgets as the stream data changes.
+/// Subscribes to a Rust `*_stream` API and rebuilds on every value.
+///
+/// `T` is the item type, `E` the error type (`BridgeNever` for infallible
+/// streams, `String` for text lookups). The subscription is disposed with the
+/// widget, or re-created when [keys] change.
+///
+/// ```dart
+/// RustStreamBuilder<bool, BridgeNever>(
+///   subscriptionBuilder: (ctx, onNext, onTermination) =>
+///       ctx.hasPinStream(onNext: onNext, onTermination: onTermination),
+///   initialData: false,
+///   builder: (context, hasPin) => Text(hasPin ? 'Modify PIN' : 'Create PIN'),
+/// )
+/// ```
 class RustStreamBuilder<T, E extends Object> extends ConsumerStatefulWidget {
-  /// The builder function that invokes the Rust subscription API.
+  /// Invokes the Rust subscription API.
   final SubscriptionBuilder<T, E> subscriptionBuilder;
 
-  /// The builder function that builds the child widget using the emitted data [T].
+  /// Builds the child for each emitted value.
   final ValueWidgetBuilder<T> builder;
 
-  /// Optional initial data to render immediately before the first event is emitted.
+  /// Rendered immediately, before the first event.
   final T? initialData;
 
-  /// Optional widget builder for when the stream has not yet emitted any data
-  /// and no [initialData] is provided. Defaults to a standard loader.
+  /// Shown while waiting for the first event when [initialData] is null.
+  /// Defaults to an empty box.
   final WidgetBuilder? loadingBuilder;
 
-  /// Optional widget builder for when the stream or subscription encounters an error.
+  /// Shown when the stream terminates with an error. Defaults to red text.
   final Widget Function(BuildContext context, Object error)? errorBuilder;
 
-  /// A list of keys/dependencies. If any value in this list changes during widget updates,
-  /// the old subscription is disposed, and a new one is initialized.
-  ///
-  /// If null (default), the subscription is initialized only once during [initState]
-  /// and persists for the lifetime of this widget.
+  /// Re-subscribe when any of these change (compared by content, so a `Map`
+  /// of arguments is fine). `null` subscribes once for the widget's lifetime.
   final List<Object?>? keys;
 
   const RustStreamBuilder({
@@ -125,8 +135,8 @@ class _RustStreamBuilderState<T, E extends Object>
   }
 }
 
-/// Converts a `flutter_rust_bridge` [Future<BridgeSubscription>] into a [Stream]
-/// for reactive UI consumption.
+/// Adapts the callback-based FRB subscription to a [Stream]; cancelling the
+/// stream disposes the subscription.
 Stream<T> _convertSubscriptionToStream<T, E extends Object>(
   Future<BridgeSubscription> Function(
     FutureOr<void> Function(T) onNext,

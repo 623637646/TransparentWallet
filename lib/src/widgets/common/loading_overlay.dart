@@ -1,10 +1,18 @@
 import 'dart:math' as math;
 import 'dart:ui';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../utils/design_tokens.dart';
 
-/// Global provider for managing the declarative loading state.
+/// Toggles [GlobalLoadingOverlay].
+///
+/// ```dart
+/// final loading = ref.read(globalLoadingProvider.notifier);
+/// loading.show();
+/// try { await ref.appContext.createPin(pin: digits); } finally { loading.hide(); }
+/// ```
 final globalLoadingProvider = NotifierProvider<GlobalLoadingNotifier, bool>(
   GlobalLoadingNotifier.new,
 );
@@ -17,8 +25,8 @@ class GlobalLoadingNotifier extends Notifier<bool> {
   void hide() => state = false;
 }
 
-/// A full-screen, gesture-blocking loading overlay with a premium glassmorphic blur
-/// and a custom rotating spinner. Sits above all navigators, routes, and bottom sheets.
+/// Full-screen blurred overlay with a spinner that blocks all input while
+/// [globalLoadingProvider] is `true`. Mounted by `MyApp` above the navigator.
 class GlobalLoadingOverlay extends ConsumerWidget {
   const GlobalLoadingOverlay({super.key});
 
@@ -31,16 +39,14 @@ class GlobalLoadingOverlay extends ConsumerWidget {
 
     return Stack(
       children: [
-        // Gesture blocker using opaque GestureDetector
+        // Absorbs all taps.
         Positioned.fill(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap:
-                () {}, // Intentionally empty to intercept and absorb all taps
+            onTap: () {},
             child: const SizedBox.expand(),
           ),
         ),
-        // Glassmorphic backdrop filter and theme-resolved overlay container
         Positioned.fill(
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 8.0, sigmaY: 8.0),
@@ -49,15 +55,13 @@ class GlobalLoadingOverlay extends ConsumerWidget {
             ),
           ),
         ),
-        // Center alignment for the premium spinner without text
         const Center(child: ElegantSpinner()),
       ],
     );
   }
 }
 
-/// A premium, custom animated loading spinner featuring a rotating gradient sweep
-/// with rounded stroke caps, styled with active theme tokens.
+/// Rotating gradient-arc spinner in the theme's primary color.
 class ElegantSpinner extends StatefulWidget {
   const ElegantSpinner({super.key});
 
@@ -112,7 +116,7 @@ class _SpinnerPainter extends CustomPainter {
 
     final rect = Rect.fromLTWH(0.0, 0.0, size.width, size.height);
 
-    // Creates a sweep gradient where the tail fades out elegantly
+    // Tail fades out.
     final gradient = SweepGradient(
       startAngle: 0.0,
       endAngle: math.pi * 2,
@@ -128,7 +132,7 @@ class _SpinnerPainter extends CustomPainter {
 
     paint.shader = gradient.createShader(rect);
 
-    // Draw the gradient arc (spanning 300 degrees to leave a visual gap)
+    // ~300° arc leaves a visible gap.
     canvas.drawArc(rect, 0.0, math.pi * 1.67, false, paint);
   }
 

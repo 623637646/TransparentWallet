@@ -5,8 +5,11 @@ use sha2::Sha256;
 use x25519_dalek::{EphemeralSecret, PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
+/// HKDF `info` string binding the derived key to this scheme.
 const DERIVATION_KEY: &[u8] = b"derivation_key";
 
+/// ECIES-style envelope: ephemeral X25519 public key, HKDF salt and the
+/// AES-256-GCM payload.
 #[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
 #[rkyv(compare(PartialEq), derive(Debug))]
 pub(crate) struct EncryptedData {
@@ -15,6 +18,9 @@ pub(crate) struct EncryptedData {
     encrypted_data: symmetric::EncryptedData,
 }
 
+/// Encrypts to `other_public_key` using a fresh ephemeral key pair:
+/// X25519 ECDH → HKDF-SHA256 → AES-256-GCM. Only the holder of the matching
+/// private key can decrypt.
 pub(crate) fn encrypt(other_public_key: &[u8; KEY_LENGTH_32], plaintext: &[u8]) -> EncryptedData {
     let other_public_key = PublicKey::from(*other_public_key);
     // generate public and private key
@@ -38,6 +44,7 @@ pub(crate) fn encrypt(other_public_key: &[u8; KEY_LENGTH_32], plaintext: &[u8]) 
     }
 }
 
+/// Reverses [`encrypt`] with the recipient's private key; `None` on failure.
 pub(crate) fn decrypt(
     other_private_key: &[u8; KEY_LENGTH_32],
     encrypted_data: &EncryptedData,
@@ -46,8 +53,6 @@ pub(crate) fn decrypt(
 
     // generate shared secret (StaticSecret / SharedSecret zeroize themselves on drop)
     let private_key = StaticSecret::from(*other_private_key);
-
-    // shared secret is zeroized on drop
     let shared_secret = private_key.diffie_hellman(&public_key);
 
     // generate symmetric key

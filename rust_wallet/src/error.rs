@@ -1,6 +1,7 @@
 use crate::managers::{db, pin, secure_storage};
 use thiserror::Error;
 
+/// Unified error type returned by [`crate::app::WalletApp`] and the managers.
 #[derive(Error, Debug)]
 pub enum WalletError {
     #[error("Database error: {0}")]

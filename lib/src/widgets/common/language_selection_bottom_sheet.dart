@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../rust/api/localization.dart';
 import '../../rust/utils/never.dart';
 import '../../utils/app_context.dart';
@@ -9,9 +11,16 @@ import '../../utils/logger.dart';
 import 'localized_text.dart';
 import 'rust_stream_builder.dart';
 
+/// Modal sheet to pick "System", English or 简体中文; persists via
+/// `Context.setLanguage` and closes itself.
+///
+/// ```dart
+/// onTap: () => LanguageSelectionBottomSheet.show(context),
+/// ```
 class LanguageSelectionBottomSheet extends ConsumerWidget {
   const LanguageSelectionBottomSheet({super.key});
 
+  /// Opens the sheet; completes when it is dismissed.
   static Future<void> show(BuildContext context) {
     final tokens = DesignTheme.of(context);
     return showModalBottomSheet<void>(

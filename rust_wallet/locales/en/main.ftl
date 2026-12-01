@@ -1,3 +1,4 @@
+# English (fallback language). Keys must stay in sync with zh/main.ftl.
 onboarding-title-1 = Welcome to Janus
 onboarding-body-1 = Your decentralized gateway to secure key management.
 onboarding-title-3 = Choose Your Mode
@@ -35,8 +36,3 @@ settings-reset-warning-title = Warning
 settings-reset-warning-message = Resetting the wallet will delete all local data. This action is irreversible. Are you sure you want to proceed?
 settings-reset-warning-confirm = Reset anyway
 settings-reset-warning-cancel = Cancel
-
-
-
-
-

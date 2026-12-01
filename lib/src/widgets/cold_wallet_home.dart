@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../utils/design_tokens.dart';
 import 'common/localized_text.dart';
 import 'settings_screen.dart';
 
+/// Placeholder dashboard for [AppMode.coldWallet] with a Settings entry.
 class ColdWalletHome extends StatelessWidget {
   const ColdWalletHome({super.key});
 
@@ -11,7 +13,7 @@ class ColdWalletHome extends StatelessWidget {
     final tokens = DesignTheme.of(context);
 
     return Scaffold(
-      backgroundColor: tokens.colors.canvas, // Canvas color
+      backgroundColor: tokens.colors.canvas,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -34,9 +36,9 @@ class ColdWalletHome extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  Icons.ac_unit_outlined, // Cold representation
+                  Icons.ac_unit_outlined,
                   size: 80,
-                  color: tokens.colors.ink, // Ink
+                  color: tokens.colors.ink,
                 ),
                 SizedBox(height: DesignTokens.spacing.lg),
                 LocalizedText(

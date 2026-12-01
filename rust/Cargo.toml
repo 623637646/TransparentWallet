@@ -3,6 +3,7 @@ name = "rust_lib_janus_wallet"
 version = "0.1.0"
 edition = "2021"
 
+# cdylib for Android/Linux/Windows, staticlib for iOS/macOS (linked by cargokit).
 [lib]
 crate-type = ["cdylib", "staticlib"]
 
@@ -13,7 +14,7 @@ tokio = { version = "1.54.1", features = ["full"] }
 rx-rust = { version = "4.0.0", features = ["tokio-scheduler"] }
 futures = "0.3.34"
 rust_wallet = { path = "../rust_wallet" }
-flutter_rust_bridge = "=2.13.0"
+flutter_rust_bridge = "=2.13.0" # keep in sync with pubspec.yaml
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

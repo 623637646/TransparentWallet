@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../utils/design_tokens.dart';
 import 'common/localized_text.dart';
 import 'settings_screen.dart';
 
+/// Placeholder dashboard for [AppMode.hotWallet] with a Settings entry.
 class HotWalletHome extends StatelessWidget {
   const HotWalletHome({super.key});
 
@@ -11,7 +13,7 @@ class HotWalletHome extends StatelessWidget {
     final tokens = DesignTheme.of(context);
 
     return Scaffold(
-      backgroundColor: tokens.colors.canvas, // Canvas color
+      backgroundColor: tokens.colors.canvas,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -34,9 +36,9 @@ class HotWalletHome extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  Icons.local_fire_department_outlined, // Hot representation
+                  Icons.local_fire_department_outlined,
                   size: 80,
-                  color: tokens.colors.ink, // Ink
+                  color: tokens.colors.ink,
                 ),
                 SizedBox(height: DesignTokens.spacing.lg),
                 LocalizedText(

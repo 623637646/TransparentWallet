@@ -6,6 +6,27 @@ use rkyv::{Archive, Deserialize, Serialize};
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
+/// A PIN-protected X25519 key pair that can be persisted as bytes.
+///
+/// The public key is stored in the clear so data can be encrypted at any
+/// time; the private key is encrypted under `Argon2id(pin || device_secret)`
+/// and is only unlocked for `verify_pin`, `update_pin` and `decrypt`.
+///
+/// ```
+/// use rust_secret::secret_context::SecretContext;
+///
+/// let device_secret = b"32-random-bytes-from-secure-storage";
+/// let mut ctx = SecretContext::new(b"123456", device_secret);
+///
+/// // Persist and restore.
+/// let restored = SecretContext::from_bytes(&ctx.to_bytes()).unwrap();
+/// assert!(restored.verify_pin(b"123456", device_secret));
+///
+/// // Change the PIN; ciphertexts stay valid.
+/// let secret = ctx.encrypt(b"seed phrase");
+/// assert!(ctx.update_pin(b"123456", b"654321", device_secret));
+/// assert_eq!(ctx.decrypt(b"654321", device_secret, &secret).unwrap(), b"seed phrase");
+/// ```
 #[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
 #[rkyv(compare(PartialEq), derive(Debug))]
 pub struct SecretContext {
@@ -15,6 +36,7 @@ pub struct SecretContext {
 }
 
 impl SecretContext {
+    /// Generates a new key pair and locks it with `pin` + `device_secret`.
     pub fn new(pin: &[u8], device_secret: &[u8]) -> Self {
         // generate pin key
         let salt = generate_nonce();
@@ -76,16 +98,21 @@ impl SecretContext {
         bytes.into_vec()
     }
 
+    /// Inverse of [`to_bytes`](Self::to_bytes); `None` if the bytes are not a
+    /// valid archive.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         rkyv::from_bytes::<Self, rkyv::rancor::Error>(bytes).ok()
     }
 
+    /// Encrypts `plaintext` to this context's public key. No PIN needed.
     pub fn encrypt(&self, plaintext: &[u8]) -> Vec<u8> {
         let encrypted_data = asymmetric::encrypt(&self.public_key, plaintext);
         let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&encrypted_data).unwrap();
         bytes.into_vec()
     }
 
+    /// Decrypts output of [`encrypt`](Self::encrypt). `None` on wrong PIN,
+    /// wrong device secret, or malformed/tampered ciphertext.
     pub fn decrypt(&self, pin: &[u8], device_secret: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>> {
         let encrypted_data =
             rkyv::from_bytes::<asymmetric::EncryptedData, rkyv::rancor::Error>(ciphertext).ok()?;

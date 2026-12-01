@@ -8,7 +8,14 @@ import 'package:janus_wallet/src/utils/logger.dart';
 import 'package:janus_wallet/src/utils/secure_storage.dart';
 import 'package:sqflite/sqflite.dart';
 
-/// FutureProvider that asynchronously initializes the application context.
+/// Boots the Rust core once and keeps the [Context] alive for the app.
+///
+/// ```dart
+/// // Reactive (root only):
+/// ref.watch(appContextProvider).when(data: ..., loading: ..., error: ...);
+/// // Synchronous, after the app has booted:
+/// await ref.appContext.setAppMode(appMode: AppMode.coldWallet);
+/// ```
 final appContextProvider = FutureProvider<Context>((ref) async {
   final context = await initAppContext();
 
@@ -23,15 +30,8 @@ final appContextProvider = FutureProvider<Context>((ref) async {
   return context;
 });
 
-/// Initializes the application context.
-///
-/// This function performs the following setup:
-/// 1. Retrieves the local database directory path.
-/// 2. Initializes the secure storage manager and its read/write/clean closures.
-/// 3. Initializes the Rust core `Context` via FFI with the above dependencies.
-/// 4. Synchronizes and listens to system language changes for i18n support.
-///
-/// Returns the initialized [Context] instance.
+/// Creates the Rust [Context]: database path, secure-storage closures, FFI
+/// init, then pushes the current system locales for i18n negotiation.
 Future<Context> initAppContext() async {
   try {
     final workingDir = await getDatabasesPath();
@@ -40,13 +40,13 @@ Future<Context> initAppContext() async {
     final reader = secureStorageManager.reader();
     final cleaner = secureStorageManager.cleaner();
 
-  final context = await initContext(
-    workingDir: workingDir,
-    logger: logFromRust,
-    secureStorageWriter: writer,
-    secureStorageReader: reader,
-    secureStorageCleaner: cleaner,
-  );
+    final context = await initContext(
+      workingDir: workingDir,
+      logger: logFromRust,
+      secureStorageWriter: writer,
+      secureStorageReader: reader,
+      secureStorageCleaner: cleaner,
+    );
 
     // Set initial system languages
     await _updateSystemLanguages(context);
@@ -88,8 +88,9 @@ Future<void> _updateSystemLanguages(Context context) async {
   await context.setSystemLanguages(languages: languages);
 }
 
-/// Extension on [WidgetRef] to allow convenient, synchronous access to the initialized [Context].
+/// Synchronous access to the booted [Context] from any `ConsumerWidget`.
 extension AppContextRef on WidgetRef {
-  /// Retrieves the initialized Rust core FFI [Context] synchronously.
+  /// The Rust [Context]. Throws if [appContextProvider] has not resolved yet,
+  /// which cannot happen below `MyApp`'s `data:` branch.
   Context get appContext => read(appContextProvider).requireValue;
 }

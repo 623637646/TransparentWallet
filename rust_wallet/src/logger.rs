@@ -8,6 +8,7 @@ use std::convert::Infallible;
 use std::ops::Deref;
 use std::sync::LazyLock;
 
+/// Severity of a [`LogEntry`]; mirrors [`log::Level`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogLevel {
     Trace,
@@ -17,6 +18,7 @@ pub enum LogLevel {
     Error,
 }
 
+/// One record emitted through the `log` facade, ready to be shipped to Dart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogEntry {
     pub time_millis: u128,
@@ -27,6 +29,7 @@ pub struct LogEntry {
 
 static APP_LOGGER: LazyLock<AppLogger> = LazyLock::new(|| AppLogger(PublishSubject::shared()));
 
+/// `log::Log` implementation that re-publishes every record on a subject.
 struct AppLogger(PublishSubject<'static, LogEntry, Infallible, Shared>);
 
 impl log::Log for AppLogger {
@@ -63,6 +66,19 @@ pub type LogEntries = SubjectObservable<PublishSubject<'static, LogEntry, Infall
 
 /// The log entries. The subject keeps its own type, so a subscriber reaches it without a box, and
 /// the wrapper hides the observer side: only [`log::Log`] above pushes entries in.
+///
+/// Installs the global logger on the first call; call it before anything else logs.
+///
+/// ```
+/// use rust_wallet::logger::get_logger_observable;
+/// use rx_rust::observable::ObservableExt;
+///
+/// let _sub = get_logger_observable().subscribe_with_callback(
+///     |entry| println!("[{}] {}", entry.tag, entry.msg),
+///     |_| {},
+/// );
+/// log::info!("hello from rust");
+/// ```
 pub fn get_logger_observable() -> LogEntries {
     if log::set_logger(APP_LOGGER.deref()).is_ok() {
         log::set_max_level(LevelFilter::Debug);

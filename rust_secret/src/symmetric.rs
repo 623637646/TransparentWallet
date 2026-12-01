@@ -5,8 +5,10 @@ use aes_gcm::{
 };
 use rkyv::{Archive, Deserialize, Serialize};
 
+/// AES-GCM standard nonce length.
 pub(crate) const SYMMETRIC_NONCE_LENGTH: usize = 12;
 
+/// AES-256-GCM output: random nonce + ciphertext (auth tag appended).
 #[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
 #[rkyv(compare(PartialEq), derive(Debug))]
 pub(crate) struct EncryptedData {
@@ -14,6 +16,7 @@ pub(crate) struct EncryptedData {
     ciphertext: Vec<u8>,
 }
 
+/// Encrypts `plaintext` with a fresh random nonce. `data_key` must be 32 bytes.
 pub(crate) fn encrypt(data_key: &[u8], plaintext: &[u8]) -> EncryptedData {
     let key = Key::<Aes256Gcm>::try_from(data_key).unwrap();
     let cipher = Aes256Gcm::new(&key);
@@ -26,6 +29,7 @@ pub(crate) fn encrypt(data_key: &[u8], plaintext: &[u8]) -> EncryptedData {
     }
 }
 
+/// Decrypts and authenticates; returns `None` on a wrong key or tampered data.
 pub(crate) fn decrypt(data_key: &[u8], encrypted_data: &EncryptedData) -> Option<Vec<u8>> {
     let key = Key::<Aes256Gcm>::try_from(data_key).ok()?;
     let cipher = Aes256Gcm::new(&key);

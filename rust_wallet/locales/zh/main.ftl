@@ -1,3 +1,4 @@
+# 简体中文。键必须与 en/main.ftl 保持一致。
 onboarding-title-1 = 欢迎使用 Janus
 onboarding-body-1 = 您安全管理密钥的去中心化网关。
 onboarding-title-3 = 选择您的模式
@@ -35,8 +36,3 @@ settings-reset-warning-title = 警告
 settings-reset-warning-message = 重置钱包将清除所有本地数据。此操作无法撤销。您确定要继续吗？
 settings-reset-warning-confirm = 确定重置
 settings-reset-warning-cancel = 取消
-
-
-
-
-

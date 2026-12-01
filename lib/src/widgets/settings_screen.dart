@@ -10,8 +10,18 @@ import 'common/localized_text.dart';
 import 'common/pin_bottom_sheet.dart';
 import 'common/rust_stream_builder.dart';
 
+/// Settings: language, create/modify PIN, and full app reset (with a
+/// confirmation dialog).
+///
+/// ```dart
+/// Navigator.of(context).push(
+///   MaterialPageRoute(builder: (_) => const SettingsScreen()),
+/// );
+/// ```
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
+
+  /// One tappable row: leading icon, localized title, chevron.
   Widget _buildSettingItem(
     BuildContext context, {
     required IconData icon,

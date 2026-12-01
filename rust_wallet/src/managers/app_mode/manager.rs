@@ -14,6 +14,20 @@ use std::convert::Infallible;
 pub type AppModeObservable =
     SubjectObservable<BehaviorSubject<'static, AppMode, Infallible, Shared>>;
 
+/// Persists and broadcasts the current [`AppMode`].
+///
+/// ```no_run
+/// # use rust_wallet::{app::WalletApp, managers::app_mode::entities::AppMode};
+/// # use rx_rust::observable::ObservableExt;
+/// # async fn example(app: &WalletApp) -> Result<(), rust_wallet::error::WalletError> {
+/// let _sub = app
+///     .app_mode_manager
+///     .app_mode()
+///     .subscribe_with_callback(|mode| println!("mode = {mode:?}"), |_| {});
+///
+/// app.app_mode_manager.set_app_mode(AppMode::HotWallet).await?;
+/// # Ok(()) }
+/// ```
 pub struct AppModeManager<R> {
     repository: R,
     app_mode: BehaviorSubject<'static, AppMode, Infallible, Shared>,
@@ -35,10 +49,12 @@ where
         })
     }
 
+    /// Current mode; replays the latest value to new subscribers.
     pub fn app_mode(&self) -> AppModeObservable {
         self.app_mode.clone().into_observable()
     }
 
+    /// Persists `app_mode` and emits it on [`app_mode`](Self::app_mode).
     pub async fn set_app_mode(&self, app_mode: AppMode) -> Result<(), RepositoryError> {
         let mut model = app_mode::Model::default();
         model.app_mode = app_mode.clone();

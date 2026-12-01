@@ -12,8 +12,10 @@ import 'localized_text.dart';
 import 'toast.dart';
 import 'loading_overlay.dart';
 
+/// What the sheet is for. `modify` chains verify-old → enter-new → confirm.
 enum PinBottomSheetMode { create, modify, verify }
 
+/// Internal step of the PIN state machine.
 enum PinStep {
   createEnterNew,
   createConfirmNew,
@@ -21,11 +23,21 @@ enum PinStep {
   verifyEnterCurrent,
 }
 
+/// 6-digit PIN entry sheet with a custom keypad.
+///
+/// Talks to the Rust core directly, shows remaining attempts on failure and
+/// dismisses itself when the attempt limit wipes the app.
+///
+/// ```dart
+/// final ok = await PinBottomSheet.show(context, mode: PinBottomSheetMode.verify);
+/// if (ok == true) { /* unlocked */ }
+/// ```
 class PinBottomSheet extends ConsumerStatefulWidget {
   final PinBottomSheetMode mode;
 
   const PinBottomSheet({super.key, required this.mode});
 
+  /// Opens the sheet. Resolves `true` on success, `false`/`null` otherwise.
   static Future<bool?> show(
     BuildContext context, {
     required PinBottomSheetMode mode,

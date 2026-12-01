@@ -72,7 +72,9 @@ pub async fn init_context(
         get_logger_observable(),
         LOG_BUFFER_CAPACITY,
         logger,
-        |_: Option<Infallible>| unreachable!(),
+        // The log subject never completes today. Should that change, Dart merely stops receiving
+        // Rust logs: a panic here would take the whole app down over a logging channel.
+        |_: Option<Infallible>| Box::pin(async {}),
     );
 
     let secure_storage_writer = Arc::new(

@@ -78,9 +78,8 @@ class _RustStreamBuilderState<T, E extends Object>
   @override
   void didUpdateWidget(RustStreamBuilder<T, E> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Re-initialize subscription only if the dependencies (keys) changed.
-    // This avoids constant unsubscribe/resubscribe cycles on every parent build.
-    if (!const ListEquality<Object?>().equals(oldWidget.keys, widget.keys)) {
+    // Only re-subscribe when the keys change, not on every parent rebuild.
+    if (!const DeepCollectionEquality().equals(oldWidget.keys, widget.keys)) {
       setState(() {
         _initStream();
       });
@@ -106,8 +105,13 @@ class _RustStreamBuilderState<T, E extends Object>
           );
         }
 
-        // Handle loading state
-        if (!snapshot.hasData) {
+        // Handle loading state. `snapshot.hasData` alone is not sufficient: for a
+        // nullable [T] a legitimately emitted `null` must still reach [builder],
+        // so only treat the stream as loading while no event has arrived yet.
+        final isWaiting =
+            snapshot.connectionState == ConnectionState.waiting ||
+            snapshot.connectionState == ConnectionState.none;
+        if (isWaiting && !snapshot.hasData) {
           if (widget.loadingBuilder != null) {
             return widget.loadingBuilder!(context);
           }
@@ -132,20 +136,17 @@ Stream<T> _convertSubscriptionToStream<T, E extends Object>(
 ) {
   final controller = StreamController<T>();
 
-  Null onNext(value) {
+  void onNext(T value) {
     if (controller.isClosed) return;
     controller.add(value);
   }
 
-  Null onTermination(error) {
+  void onTermination(E? error) {
     if (controller.isClosed) return;
-    switch (error) {
-      case (E error):
-        controller.addError(error);
-        break;
-      case (null):
-        controller.close();
-        break;
+    if (error != null) {
+      controller.addError(error);
+    } else {
+      controller.close();
     }
   }
 

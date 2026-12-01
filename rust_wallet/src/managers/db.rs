@@ -199,20 +199,30 @@ impl Repository for DBManager {
     }
 
     fn reset(&self) -> impl Future<Output = Result<(), RepositoryError>> + Send + 'static {
-        log::warn!("Reset Database");
         let connection = self.connection.clone();
         let working_path = self.working_path.clone();
         let mut reset_notify = self.reset_notify.clone();
         async move {
+            log::warn!("Reset Database");
             let mut lock = connection.write().await;
             let connection = lock.deref_mut();
 
             // close db connection
             connection.clone().close().await?;
 
-            // remove db file
+            // remove db file together with SQLite sidecar files (WAL / journal).
+            // Errors here are logged but must not abort the reset: the connection
+            // is already closed, so we must always reconnect below to leave the
+            // manager in a usable state.
             if let Some(working_path) = &working_path {
-                tokio::fs::remove_file(working_path.join(DB_NAME)).await?;
+                for suffix in ["", "-wal", "-shm", "-journal"] {
+                    let path = working_path.join(format!("{DB_NAME}{suffix}"));
+                    match tokio::fs::remove_file(&path).await {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => log::error!("Failed to remove {}: {}", path.display(), e),
+                    }
+                }
             }
 
             // reconnect
@@ -258,5 +268,86 @@ mod tests {
         drop(subscription);
         db.reset().await.unwrap();
         assert_eq!(target.value(), 9);
+    }
+
+    use crate::managers::app_mode::{self, AppMode};
+    use std::sync::{Arc as StdArc, Mutex};
+
+    fn cold_model() -> app_mode::Model {
+        let mut model = app_mode::Model::default();
+        model.app_mode = AppMode::ColdWallet;
+        model
+    }
+
+    fn hot_model() -> app_mode::Model {
+        let mut model = app_mode::Model::default();
+        model.app_mode = AppMode::HotWallet;
+        model
+    }
+
+    fn temp_working_dir() -> PathBuf {
+        let unique = format!(
+            "janus_wallet_db_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        std::env::temp_dir().join(unique)
+    }
+
+    #[tokio::test]
+    async fn write_unique_then_read_unique_round_trips() {
+        let db = DBManager::new_memory_db().await.unwrap();
+
+        let model = cold_model();
+        db.write_unique::<app_mode::Entity>(model.clone())
+            .await
+            .unwrap();
+
+        let read = db.read_unique::<app_mode::Entity>().await.unwrap();
+        assert_eq!(read, model);
+
+        // Second write must update, not insert a duplicate row.
+        let model = hot_model();
+        db.write_unique::<app_mode::Entity>(model.clone())
+            .await
+            .unwrap();
+        let read = db.read_unique::<app_mode::Entity>().await.unwrap();
+        assert_eq!(read, model);
+    }
+
+    #[tokio::test]
+    async fn reset_wipes_file_db_and_notifies() {
+        let dir = temp_working_dir();
+        let db = DBManager::new(dir.clone()).await.unwrap();
+
+        let received = StdArc::new(Mutex::new(0usize));
+        let received_cloned = received.clone();
+        let _sub = db
+            .reset_notify()
+            .subscribe_with_callback(move |_| *received_cloned.lock().unwrap() += 1, |_| {});
+
+        db.write_unique::<app_mode::Entity>(cold_model())
+            .await
+            .unwrap();
+
+        db.reset().await.unwrap();
+
+        assert_eq!(*received.lock().unwrap(), 1);
+        let read = db.read_unique::<app_mode::Entity>().await.unwrap();
+        assert_eq!(read.app_mode, AppMode::Init);
+
+        // The manager must still be usable after a reset (connection re-opened).
+        db.write_unique::<app_mode::Entity>(hot_model())
+            .await
+            .unwrap();
+
+        // Resetting twice in a row must not fail even if sidecar files are absent.
+        db.reset().await.unwrap();
+        assert_eq!(*received.lock().unwrap(), 2);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

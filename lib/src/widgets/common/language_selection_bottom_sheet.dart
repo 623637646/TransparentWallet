@@ -5,6 +5,7 @@ import '../../rust/api/localization.dart';
 import '../../rust/utils/never.dart';
 import '../../utils/app_context.dart';
 import '../../utils/design_tokens.dart';
+import '../../utils/logger.dart';
 import 'localized_text.dart';
 import 'rust_stream_builder.dart';
 
@@ -31,8 +32,12 @@ class LanguageSelectionBottomSheet extends ConsumerWidget {
     WidgetRef ref,
     Language? language,
   ) async {
-    final appContext = ref.appContext;
-    await appContext.setLanguage(language: language);
+    try {
+      final appContext = ref.appContext;
+      await appContext.setLanguage(language: language);
+    } catch (error, stackTrace) {
+      logger.e('Failed to set language', error: error, stackTrace: stackTrace);
+    }
     if (context.mounted) {
       Navigator.of(context).pop();
     }

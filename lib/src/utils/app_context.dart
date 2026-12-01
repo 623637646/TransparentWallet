@@ -75,16 +75,12 @@ class _SystemLocaleObserver with WidgetsBindingObserver {
   }
 }
 
-/// Sends the current system locales to Rust as BCP-47 tags (`en-US`, `zh`).
+/// Sends the current system locales to Rust as BCP-47 tags (`en-US`,
+/// `zh-Hans-CN`), script included so Rust negotiates on the full tag.
 Future<void> _updateSystemLanguages(Context context) async {
-  final systemLocales = PlatformDispatcher.instance.locales;
-  final languages = systemLocales.map((locale) {
-    if (locale.countryCode != null) {
-      return '${locale.languageCode}-${locale.countryCode}';
-    } else {
-      return locale.languageCode;
-    }
-  }).toList();
+  final languages = PlatformDispatcher.instance.locales
+      .map((locale) => locale.toLanguageTag())
+      .toList();
   await context.setSystemLanguages(languages: languages);
 }
 

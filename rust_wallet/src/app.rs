@@ -61,7 +61,14 @@ impl WalletApp {
                 let db = db_manager_cloned.clone();
                 let storage = secure_storage_manager_cloned.clone();
                 tokio::spawn(async move {
-                    do_reset_app(&storage, &db).await.unwrap();
+                    // Logged, not unwrapped: this runs detached, so a panic here would be
+                    // swallowed by the task and leave no trace of a reset that did not happen.
+                    match do_reset_app(&storage, &db).await {
+                        Ok(()) => log::warn!("App reset after exhausted PIN attempts"),
+                        Err(error) => {
+                            log::error!("App reset after exhausted PIN attempts failed: {error}")
+                        }
+                    }
                 });
             },
             |_| {},

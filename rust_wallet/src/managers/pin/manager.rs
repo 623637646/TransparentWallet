@@ -1,7 +1,7 @@
 use crate::{
     error::WalletError,
     managers::{
-        db::{Repository, RepositoryError, ResetSubscription},
+        db::{Repository, ResetSubscription},
         pin,
         secure_storage::{SecureStorage, SecureStorageError},
     },
@@ -36,6 +36,9 @@ pub enum PinError {
 
     #[error("Verify pin when no pin")]
     VerifyPinWhenNoPin,
+
+    #[error("Stored PIN data could not be read")]
+    CorruptedSecretContext,
 }
 
 pub enum PinAttemptResult {
@@ -82,11 +85,18 @@ where
     R: Repository,
     S: SecureStorage,
 {
-    pub(crate) async fn new(repository: R, secure_storage: S) -> Result<Self, RepositoryError> {
+    pub(crate) async fn new(repository: R, secure_storage: S) -> Result<Self, WalletError> {
         let model = repository.read_unique::<pin::Entity>().await?;
-        let secret_context = model
-            .secret_context_data
-            .map(|value| SecretContext::from_bytes(&value).expect("secret_context data is valid"));
+        // Reported rather than asserted: stored data that cannot be read would otherwise panic on
+        // every start, with no way out of it, and silently treating it as "no PIN set" would drop
+        // the PIN protection altogether.
+        let secret_context = match model.secret_context_data {
+            Some(value) => Some(SecretContext::from_bytes(&value).ok_or_else(|| {
+                log::error!("Stored PIN data could not be read");
+                PinError::CorruptedSecretContext
+            })?),
+            None => None,
+        };
         let secret_context = BehaviorSubject::shared(secret_context);
         let _subscription = repository.reset_default_when_reset_notify(secret_context.clone());
         Ok(Self {
@@ -496,6 +506,21 @@ mod tests {
             Ok(PinAttemptResult::Failed(0))
         ));
         assert_eq!(received.lock().unwrap().len(), 1);
+    }
+
+    /// Stored PIN data that cannot be read is reported, not asserted: a panic would happen on
+    /// every start, and treating it as "no PIN set" would drop the protection.
+    #[tokio::test]
+    async fn corrupted_stored_pin_data_is_reported() {
+        let db = DBManager::new_memory_db().await.unwrap();
+        let mut model = pin::Model::default();
+        model.secret_context_data = Some(b"not a secret context".to_vec());
+        db.write_unique::<pin::Entity>(model).await.unwrap();
+
+        assert!(matches!(
+            PinManager::new(db, MockSecureStorage::new()).await,
+            Err(WalletError::PinError(PinError::CorruptedSecretContext))
+        ));
     }
 
     #[tokio::test]

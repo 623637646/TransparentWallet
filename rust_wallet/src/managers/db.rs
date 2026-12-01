@@ -26,6 +26,9 @@ pub enum RepositoryError {
 
     #[error("IO error: {0}")]
     IOError(#[from] std::io::Error),
+
+    #[error("Working path is not valid UTF-8: {0}")]
+    InvalidWorkingPath(PathBuf),
 }
 
 /// What [`Repository::reset_notify`] returns: the reset subject's observable side only.
@@ -101,13 +104,17 @@ impl DBManager {
     ) -> Result<DatabaseConnection, RepositoryError> {
         // Create working folder if it doesn't exist
         let db_url = if let Some(working_path) = working_path {
-            if !working_path.exists() {
-                std::fs::create_dir(working_path)?;
-            }
+            // `create_dir_all` rather than `create_dir`: it is idempotent and also creates the
+            // parents, so a nested working directory does not fail here.
+            std::fs::create_dir_all(working_path)?;
 
             let db_path = working_path.join(DB_NAME);
-            let db_url = format!("sqlite://{}?mode=rwc", db_path.to_str().unwrap());
-            db_url
+            // Reported rather than asserted: the path comes from the platform through the FFI
+            // bridge, and a SQLite URL cannot carry one that is not UTF-8.
+            let db_path = db_path
+                .to_str()
+                .ok_or_else(|| RepositoryError::InvalidWorkingPath(db_path.clone()))?;
+            format!("sqlite://{db_path}?mode=rwc")
         } else {
             "sqlite::memory:".to_owned()
         };

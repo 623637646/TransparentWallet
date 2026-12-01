@@ -36,9 +36,11 @@ impl log::Log for AppLogger {
 
     fn log(&self, record: &Record) {
         let entry = LogEntry {
+            // A clock set before the epoch must not panic the logger itself, which every other
+            // log call would then go through.
             time_millis: std::time::SystemTime::now()
                 .duration_since(std::time::SystemTime::UNIX_EPOCH)
-                .unwrap()
+                .unwrap_or_default()
                 .as_millis(),
             level: match record.level() {
                 Level::Trace => LogLevel::Trace,

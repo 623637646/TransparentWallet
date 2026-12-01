@@ -32,6 +32,7 @@ pin-enter-current = 请输入当前 PIN 码
 pin-mismatch = 两次输入的 PIN 码不一致
 pin-incorrect = PIN 码错误。剩余尝试次数：{ $attempts }
 pin-success = PIN 码设置成功
+pin-operation-failed = 操作失败，请重试。
 pin-create-success = PIN 码创建成功
 pin-modify-success = PIN 码修改成功
 pin-verify-success = PIN 码验证成功

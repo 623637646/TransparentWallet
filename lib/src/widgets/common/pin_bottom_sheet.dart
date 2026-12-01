@@ -1,10 +1,13 @@
 import 'dart:async';
+
 import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../rust/api/pin.dart';
 import '../../utils/app_context.dart';
 import '../../utils/design_tokens.dart';
+import '../../utils/logger.dart';
 import 'localized_text.dart';
 import 'toast.dart';
 import 'loading_overlay.dart';
@@ -191,10 +194,14 @@ class _PinBottomSheetState extends ConsumerState<PinBottomSheet> {
           }
           break;
       }
-    } catch (e) {
-      debugPrint("PIN operation failure: $e");
+    } catch (e, s) {
+      // A failure here is the operation going wrong — secure storage, the database — not a wrong
+      // PIN. Reporting it as 'pin-incorrect' would send the user guessing again and could burn
+      // the remaining attempts, which wipes the wallet.
+      logger.e('PIN operation failed', error: e, stackTrace: s);
       setState(() {
-        _errorMessage = 'pin-incorrect';
+        _errorMessage = 'pin-operation-failed';
+        _errorArgs = null;
         _currentInput.clear();
       });
     } finally {

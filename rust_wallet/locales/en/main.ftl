@@ -32,6 +32,7 @@ pin-enter-current = Enter Current PIN
 pin-mismatch = PINs do not match
 pin-incorrect = Incorrect PIN. Remaining attempts: { $attempts }
 pin-success = PIN successfully set
+pin-operation-failed = Something went wrong. Please try again.
 pin-create-success = PIN created successfully
 pin-modify-success = PIN modified successfully
 pin-verify-success = PIN verified successfully

@@ -71,6 +71,9 @@ pub type HasPin = Map<
 const KEY_NAME_DEVICE_SECRET: &str = "hardware_based_device_secret";
 const KEY_NAME_NUMBER_OF_PIN_FAILED: &str = "number_of_pin_failed";
 
+/// How many failed PIN attempts in a row trigger a full app reset.
+const TOTAL_ATTEMPTS: u8 = 3;
+
 pub struct PinManager<R, S> {
     repository: R,
     secure_storage: S,
@@ -137,33 +140,32 @@ where
             .await
     }
 
+    /// Counts one failed attempt and reports how many are left, asking for a full app reset once
+    /// there are none.
     async fn handle_pin_failed(&self) -> Result<u8, SecureStorageError> {
-        const TOTAL_ATTEMPTS: u8 = 3;
-        if let Some(Some(number_of_pin_failed)) = self
+        let failed = self
             .secure_storage
             .read(KEY_NAME_NUMBER_OF_PIN_FAILED.to_owned())
             .await?
-            .map(|mut data| data.pop())
-        {
-            let number_of_pin_failed = number_of_pin_failed + 1;
-            if number_of_pin_failed < TOTAL_ATTEMPTS {
-                self.secure_storage
-                    .write(
-                        KEY_NAME_NUMBER_OF_PIN_FAILED.to_owned(),
-                        Some(vec![number_of_pin_failed]),
-                    )
-                    .await?;
-                Ok(TOTAL_ATTEMPTS - number_of_pin_failed)
-            } else {
-                let _ = self.app_reset_required.clone().on_next(());
-                Ok(0)
-            }
+            .and_then(|mut data| data.pop())
+            .unwrap_or(0);
+        // Saturating and capped: a stored count at the maximum of its type would otherwise wrap
+        // back to zero and hand out a fresh set of attempts.
+        let failed = failed.saturating_add(1).min(TOTAL_ATTEMPTS);
+        // Persisted before the reset is asked for, not after: if the reset fails or the app dies
+        // first, the count is already at the limit, so the next attempt asks again instead of
+        // letting the PIN be guessed three more times.
+        self.secure_storage
+            .write(KEY_NAME_NUMBER_OF_PIN_FAILED.to_owned(), Some(vec![failed]))
+            .await?;
+        let remaining = TOTAL_ATTEMPTS - failed;
+        if remaining == 0 {
+            log::warn!("PIN attempts exhausted, asking for a full app reset");
+            let _ = self.app_reset_required.clone().on_next(());
         } else {
-            self.secure_storage
-                .write(KEY_NAME_NUMBER_OF_PIN_FAILED.to_owned(), Some(vec![1]))
-                .await?;
-            Ok(TOTAL_ATTEMPTS - 1)
+            log::info!("PIN attempt failed, {} attempt(s) left", remaining);
         }
+        Ok(remaining)
     }
 
     async fn reset_pin_failed_count(&self) -> Result<(), SecureStorageError> {
@@ -506,6 +508,64 @@ mod tests {
             Ok(PinAttemptResult::Failed(0))
         ));
         assert_eq!(received.lock().unwrap().len(), 1);
+    }
+
+    /// The count is persisted before the reset is asked for, so a reset that never happens — it
+    /// failed, or the app died first — does not hand out three fresh attempts on the next start.
+    #[tokio::test]
+    async fn the_exhausted_count_is_persisted_before_the_reset_is_asked_for() {
+        let db = DBManager::new_memory_db().await.unwrap();
+        let secure_storage = MockSecureStorage::new();
+        let manager = PinManager::new(db, secure_storage.clone()).await.unwrap();
+        manager.create(PIN).await.unwrap();
+
+        for _ in 0..TOTAL_ATTEMPTS {
+            manager.verify_pin(WRONG_PIN).await.unwrap();
+        }
+
+        assert_eq!(
+            secure_storage
+                .read(KEY_NAME_NUMBER_OF_PIN_FAILED.to_owned())
+                .await
+                .unwrap(),
+            Some(vec![TOTAL_ATTEMPTS])
+        );
+
+        // Nothing was reset here, so a further attempt asks again instead of granting more.
+        assert!(matches!(
+            manager.verify_pin(WRONG_PIN).await,
+            Ok(PinAttemptResult::Failed(0))
+        ));
+    }
+
+    /// A stored count at the maximum of its type must not wrap back to zero and restore the
+    /// attempts it was meant to have used up.
+    #[tokio::test]
+    async fn a_count_at_the_type_maximum_does_not_wrap_around() {
+        let db = DBManager::new_memory_db().await.unwrap();
+        let secure_storage = MockSecureStorage::new();
+        let manager = PinManager::new(db, secure_storage.clone()).await.unwrap();
+        manager.create(PIN).await.unwrap();
+
+        secure_storage
+            .write(
+                KEY_NAME_NUMBER_OF_PIN_FAILED.to_owned(),
+                Some(vec![u8::MAX]),
+            )
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            manager.verify_pin(WRONG_PIN).await,
+            Ok(PinAttemptResult::Failed(0))
+        ));
+        assert_eq!(
+            secure_storage
+                .read(KEY_NAME_NUMBER_OF_PIN_FAILED.to_owned())
+                .await
+                .unwrap(),
+            Some(vec![TOTAL_ATTEMPTS])
+        );
     }
 
     /// Stored PIN data that cannot be read is reported, not asserted: a panic would happen on

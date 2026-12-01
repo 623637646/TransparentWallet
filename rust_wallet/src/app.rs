@@ -90,6 +90,7 @@ impl WalletApp {
 }
 
 async fn do_reset_app(storage: &SecureStorageManager, db: &DBManager) -> Result<(), WalletError> {
+    log::warn!("Resetting the app: clearing secure storage and the database");
     storage.clean().await?;
     db.reset().await?;
     Ok(())

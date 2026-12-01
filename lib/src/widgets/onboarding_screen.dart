@@ -1,12 +1,15 @@
 import 'dart:math' as math;
 import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../rust/api/app_mode.dart';
 import '../rust/api/localization.dart';
 import '../rust/utils/never.dart';
 import '../utils/app_context.dart';
 import '../utils/design_tokens.dart';
+import '../utils/logger.dart';
 import 'common/language_selection_bottom_sheet.dart';
 import 'common/localized_text.dart';
 import 'common/rust_stream_builder.dart';
@@ -39,9 +42,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     try {
       final appContext = ref.appContext;
       await appContext.setAppMode(appMode: mode);
-    } catch (e) {
-      // In production we would log this using the Logger utility
-      debugPrint("Failed to set app mode: $e");
+    } catch (e, s) {
+      logger.e('Failed to set app mode', error: e, stackTrace: s);
     }
   }
 
@@ -210,9 +212,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                               ? tokens
                                     .colors
                                     .primary // active indicator
-                              : tokens
-                                    .colors
-                                    .surfaceChipTranslucent, // inactive indicator
+                              : tokens.colors.surfaceChipTranslucent, // inactive indicator
                           borderRadius: BorderRadius.circular(4.0),
                         ),
                       ),

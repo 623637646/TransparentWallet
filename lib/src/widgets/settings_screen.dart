@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../rust/utils/never.dart';
 import '../utils/app_context.dart';
 import '../utils/design_tokens.dart';
+import '../utils/logger.dart';
 import 'common/language_selection_bottom_sheet.dart';
 import 'common/localized_text.dart';
 import 'common/pin_bottom_sheet.dart';
@@ -177,8 +179,12 @@ class SettingsScreen extends ConsumerWidget {
                         try {
                           final appContext = ref.appContext;
                           await appContext.resetApp();
-                        } catch (e) {
-                          debugPrint("Failed to reset app mode: $e");
+                        } catch (e, s) {
+                          logger.e(
+                            'Failed to reset the app',
+                            error: e,
+                            stackTrace: s,
+                          );
                         }
                       }
                     },

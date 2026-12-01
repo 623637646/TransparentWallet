@@ -45,6 +45,7 @@ where
         self.repository
             .write_unique::<app_mode::Entity>(model)
             .await?;
+        log::info!("App mode set to {app_mode:?}");
         let _ = self.app_mode.clone().on_next(app_mode);
         Ok(())
     }

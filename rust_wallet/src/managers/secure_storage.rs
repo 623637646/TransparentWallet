@@ -65,18 +65,26 @@ impl SecureStorageManager {
 
 impl SecureStorage for SecureStorageManager {
     async fn write(&self, key: String, data: Option<Vec<u8>>) -> Result<(), SecureStorageError> {
-        log::warn!("Secure storage write: {}", key);
-        (self.writer)(key, data).await
+        // Routine traffic, so `debug`: at `warn` every read and write of normal operation drowns
+        // out the entries that really are warnings. Only the key is logged, never the value.
+        log::debug!("Secure storage write: {key}");
+        (self.writer)(key.clone(), data).await.inspect_err(|error| {
+            log::error!("Secure storage write failed for {key}: {error}");
+        })
     }
 
     async fn read(&self, key: String) -> Result<Option<Vec<u8>>, SecureStorageError> {
-        log::warn!("Secure storage read: {}", key);
-        (self.reader)(key).await
+        log::debug!("Secure storage read: {key}");
+        (self.reader)(key.clone()).await.inspect_err(|error| {
+            log::error!("Secure storage read failed for {key}: {error}");
+        })
     }
 
     async fn clean(&self) -> Result<(), SecureStorageError> {
         log::warn!("Secure storage clean");
-        (self.cleaner)().await
+        (self.cleaner)().await.inspect_err(|error| {
+            log::error!("Secure storage clean failed: {error}");
+        })
     }
 }
 

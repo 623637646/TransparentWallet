@@ -123,6 +123,7 @@ impl DBManager {
         opt.sqlx_logging(false);
 
         let connection = Database::connect(opt).await?;
+        log::info!("Database connected");
 
         // Register schema
         connection

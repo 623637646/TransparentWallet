@@ -110,6 +110,7 @@ where
         self.repository
             .write_unique::<localization::Entity>(model)
             .await?;
+        log::info!("Language set to {language:?}");
         let _ = self.language.clone().on_next(language);
         Ok(())
     }

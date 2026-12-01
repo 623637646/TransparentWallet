@@ -199,6 +199,7 @@ where
         model.secret_context_data = Some(secret_context.to_bytes());
         self.repository.write_unique::<pin::Entity>(model).await?;
         let _ = self.secret_context.clone().on_next(Some(secret_context));
+        log::info!("PIN created");
         Ok(())
     }
 
@@ -213,6 +214,7 @@ where
         model.secret_context_data = None;
         self.repository.write_unique::<pin::Entity>(model).await?;
         let _ = self.secret_context.clone().on_next(None);
+        log::info!("PIN deleted");
         Ok(())
     }
 
@@ -237,6 +239,7 @@ where
         model.secret_context_data = Some(secret_context.to_bytes());
         self.repository.write_unique::<pin::Entity>(model).await?;
         let _ = self.secret_context.clone().on_next(Some(secret_context));
+        log::info!("PIN updated");
         Ok(PinAttemptResult::Success)
     }
 

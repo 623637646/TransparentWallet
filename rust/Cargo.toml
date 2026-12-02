@@ -13,6 +13,7 @@ anyhow = "1.0.105"
 tokio = { version = "1.54.1", features = ["full"] }
 rx-rust = { version = "4.0.0", features = ["tokio-scheduler"] }
 futures = "0.3.34"
+zeroize = "1.9.2"
 rust_wallet = { path = "../rust_wallet" }
 flutter_rust_bridge = "=2.13.0" # keep in sync with pubspec.yaml
 

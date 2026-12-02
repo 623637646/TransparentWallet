@@ -28,7 +28,7 @@ type DeviceSecret = [u8; 32];
 /// A PIN-protected X25519 key pair that can be persisted as bytes.
 ///
 /// The public key is stored in the clear so data can be encrypted without the
-/// PIN; the private key is encrypted under `Argon2id(pin || device_secret)`
+/// PIN; the private key is encrypted under `Argon2id(pin, secret = device_secret)`
 /// and is only unlocked for `verify_pin`, `update_pin` and `decrypt`.
 ///
 /// The public key is authenticated with an HMAC keyed from the device secret,

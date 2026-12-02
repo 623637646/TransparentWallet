@@ -12,7 +12,8 @@ const ARGON2_P_COST: u32 = 1;
 /// Argon2 salt.
 pub(crate) type Salt = [u8; 16];
 
-fn argon2() -> Argon2<'static> {
+/// Argon2id with the pinned parameters, keyed by `device_secret`.
+fn argon2(device_secret: &[u8]) -> Argon2<'_> {
     let params = Params::new(
         ARGON2_M_COST_KIB,
         ARGON2_T_COST,
@@ -20,23 +21,25 @@ fn argon2() -> Argon2<'static> {
         Some(size_of::<AesKey>()),
     )
     .expect("argon2 params are valid");
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+    Argon2::new_with_secret(device_secret, Algorithm::Argon2id, Version::V0x13, params)
+        .expect("a device secret is far shorter than Argon2's 4 GiB secret limit")
 }
 
-/// Derives a 32-byte key from `pin || device_secret` with Argon2id.
+/// Derives a 32-byte key from `pin` with Argon2id, keyed by `device_secret`.
+///
+/// The device secret goes in as Argon2's secret value `K` (RFC 9106 §3.1), the
+/// input made for a key kept apart from the password, instead of being
+/// concatenated onto the PIN: the two inputs stay separate, so no split of
+/// one byte string into PIN and device secret can stand for another.
 ///
 /// The result is deterministic for the same inputs and salt, and is zeroized
 /// on drop. Both `pin` and `device_secret` are required to reproduce the key,
 /// so a stolen database alone cannot be brute-forced offline.
 pub(crate) fn derive_pin_key(pin: &[u8], device_secret: &[u8], salt: &Salt) -> Zeroizing<AesKey> {
-    let mut input = Zeroizing::new(Vec::with_capacity(pin.len() + device_secret.len()));
-    input.extend_from_slice(pin);
-    input.extend_from_slice(device_secret);
-
     let mut output = Zeroizing::new(AesKey::default());
 
-    argon2()
-        .hash_password_into(&input, salt, output.as_mut())
+    argon2(device_secret)
+        .hash_password_into(pin, salt, output.as_mut())
         .expect("argon2 hashing with valid params never fails");
 
     output
@@ -59,25 +62,56 @@ mod tests {
     }
 
     #[test]
-    fn test_derive_pin_key_matches_argon2_defaults() {
-        // Guards against accidental drift of the pinned parameters: the output
-        // must stay identical to what `Argon2::default()` produced when the
-        // first PINs were persisted.
+    fn test_derive_pin_key_known_answer() {
+        // Fixed inputs → fixed output. Any change to the pinned parameters,
+        // the way the device secret is fed in, or the `argon2` crate's output
+        // would lock users out of stored PINs, and fails this test first.
         let pin = b"123456";
-        let device_secret = b"my_secret_device_id";
+        let device_secret = [0x5au8; 32];
         let salt: Salt = [7u8; _];
 
-        let pinned = derive_pin_key(pin, device_secret, &salt);
+        let key = derive_pin_key(pin, &device_secret, &salt);
 
-        let mut input = Vec::new();
-        input.extend_from_slice(pin);
-        input.extend_from_slice(device_secret);
-        let mut expected = AesKey::default();
-        Argon2::default()
-            .hash_password_into(&input, &salt, &mut expected)
+        assert_eq!(
+            hex(key.as_ref()),
+            "617a1c2f947e89a0b6f9962462be93d1cd6dd6e9c40c73f95b2ef14949641e03"
+        );
+    }
+
+    #[test]
+    fn test_argon2_secret_input_matches_rfc_9106() {
+        // RFC 9106 §5.3, the Argon2id vector, which exercises the secret value
+        // `K` that `derive_pin_key` feeds the device secret through.
+        let secret = [0x03u8; 8];
+        let params = argon2::ParamsBuilder::new()
+            .m_cost(32)
+            .t_cost(3)
+            .p_cost(4)
+            .data(argon2::AssociatedData::new(&[0x04u8; 12]).unwrap())
+            .output_len(32)
+            .build()
+            .unwrap();
+        let argon2 =
+            Argon2::new_with_secret(&secret, Algorithm::Argon2id, Version::V0x13, params).unwrap();
+
+        let mut tag = [0u8; 32];
+        argon2
+            .hash_password_into(&[0x01u8; 32], &[0x02u8; 16], &mut tag)
             .unwrap();
 
-        assert_eq!(*pinned, expected);
+        assert_eq!(
+            hex(&tag),
+            "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
+        );
+    }
+
+    #[test]
+    fn test_derive_pin_key_does_not_concatenate() {
+        // With `pin || device_secret` as the password these two would collide.
+        let salt: Salt = [1u8; _];
+        let key1 = derive_pin_key(b"1234", b"56secret", &salt);
+        let key2 = derive_pin_key(b"123456", b"secret", &salt);
+        assert_ne!(key1, key2);
     }
 
     #[test]
@@ -102,5 +136,9 @@ mod tests {
         // Change salt
         let diff_salt_key = derive_pin_key(pin1, device_secret1, &salt2);
         assert_ne!(base_key, diff_salt_key);
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }

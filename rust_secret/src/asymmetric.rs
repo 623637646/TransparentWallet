@@ -1,4 +1,4 @@
-use crate::{KEY_LENGTH_16, KEY_LENGTH_32, nonce::generate_nonce, symmetric};
+use crate::{KEY_LENGTH_32, symmetric};
 use hkdf::Hkdf;
 use rkyv::{Archive, Deserialize, Serialize};
 use sha2::Sha256;
@@ -10,12 +10,14 @@ use zeroize::Zeroizing;
 /// every existing ciphertext undecryptable, so a new scheme gets a new version, not an edit.
 const DERIVATION_KEY: &[u8] = b"janus-wallet/x25519-hkdf-sha256-aes256gcm/v1";
 
-/// ECIES-style envelope: ephemeral X25519 public key, HKDF salt and the
-/// AES-256-GCM payload.
+/// ECIES-style envelope: ephemeral X25519 public key and the AES-256-GCM
+/// payload.
+///
+/// There is no HKDF salt: every message has its own ephemeral key pair, so the
+/// shared secret, and with it the derived AES key, is already unique.
 #[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
 #[rkyv(compare(PartialEq), derive(Debug))]
 pub(crate) struct EncryptedData {
-    salt: [u8; KEY_LENGTH_16],
     public_key: [u8; KEY_LENGTH_32],
     encrypted_data: symmetric::EncryptedData,
 }
@@ -43,14 +45,12 @@ pub(crate) fn encrypt(
     }
 
     // generate symmetric key
-    let salt = generate_nonce();
-    let key_bytes = derive_symmetric_key(&salt, shared_secret.as_bytes());
+    let key_bytes = derive_symmetric_key(shared_secret.as_bytes());
 
     // encrypt symmetric
     let encrypted_data = symmetric::encrypt(&key_bytes, plaintext);
 
     Some(EncryptedData {
-        salt,
         public_key: public_key.to_bytes(),
         encrypted_data,
     })
@@ -72,18 +72,15 @@ pub(crate) fn decrypt(
     }
 
     // generate symmetric key
-    let key_bytes = derive_symmetric_key(&encrypted_data.salt, shared_secret.as_bytes());
+    let key_bytes = derive_symmetric_key(shared_secret.as_bytes());
 
     // decrypt
     symmetric::decrypt(&key_bytes, &encrypted_data.encrypted_data)
 }
 
-/// HKDF-SHA256(salt, shared_secret) → 32-byte AES key, zeroized on drop.
-fn derive_symmetric_key(
-    salt: &[u8; KEY_LENGTH_16],
-    shared_secret: &[u8],
-) -> Zeroizing<[u8; KEY_LENGTH_32]> {
-    let hk = Hkdf::<Sha256>::new(Some(salt), shared_secret);
+/// HKDF-SHA256(no salt, shared_secret) → 32-byte AES key, zeroized on drop.
+fn derive_symmetric_key(shared_secret: &[u8]) -> Zeroizing<[u8; KEY_LENGTH_32]> {
+    let hk = Hkdf::<Sha256>::new(None, shared_secret);
     let mut key_bytes = Zeroizing::new([0u8; KEY_LENGTH_32]);
     hk.expand(DERIVATION_KEY, key_bytes.as_mut())
         .expect("32-byte HKDF output length is valid");
@@ -135,9 +132,9 @@ mod tests {
         let encrypted1 = encrypt(public_key.as_bytes(), plaintext).unwrap();
         let encrypted2 = encrypt(public_key.as_bytes(), plaintext).unwrap();
 
-        // It should use different ephemeral keys and nonces/salts each time.
-        assert_ne!(encrypted1.salt, encrypted2.salt);
+        // It should use a different ephemeral key, hence AES key, each time.
         assert_ne!(encrypted1.public_key, encrypted2.public_key);
+        assert_ne!(encrypted1.encrypted_data, encrypted2.encrypted_data);
     }
 
     /// u = 0 and u = 1 are low-order points: X25519 with either yields an
@@ -164,10 +161,8 @@ mod tests {
         for point in LOW_ORDER_POINTS {
             // Forge an envelope sealed with the all-zero shared secret anyone
             // can derive for a low-order ephemeral key.
-            let salt = [9u8; KEY_LENGTH_16];
-            let key_bytes = derive_symmetric_key(&salt, &[0u8; 32]);
+            let key_bytes = derive_symmetric_key(&[0u8; 32]);
             let forged = EncryptedData {
-                salt,
                 public_key: point,
                 encrypted_data: symmetric::encrypt(&key_bytes, b"forged"),
             };

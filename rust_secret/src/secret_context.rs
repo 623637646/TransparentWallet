@@ -1,5 +1,7 @@
 use crate::{
-    KEY_LENGTH_16, KEY_LENGTH_32, asymmetric, pin_key::derive_pin_key, random::random_bytes,
+    asymmetric::{self, X25519Key},
+    pin_key::{Salt, derive_pin_key},
+    random::random_bytes,
     symmetric,
 };
 use hmac::{Hmac, KeyInit, Mac};
@@ -12,6 +14,12 @@ use zeroize::Zeroizing;
 /// secret keys for another purpose. Changing it invalidates every stored context, so a new scheme
 /// gets a new version, not an edit.
 const PUBLIC_KEY_MAC_LABEL: &[u8] = b"janus-wallet/x25519-public-key-hmac-sha256/v1";
+
+/// HMAC-SHA256 tag over the public key.
+type PublicKeyMac = [u8; 32];
+
+/// Device secret from [`SecretContext::generate_device_secret`].
+type DeviceSecret = [u8; 32];
 
 /// A PIN-protected X25519 key pair that can be persisted as bytes.
 ///
@@ -42,10 +50,10 @@ const PUBLIC_KEY_MAC_LABEL: &[u8] = b"janus-wallet/x25519-public-key-hmac-sha256
 #[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
 #[rkyv(compare(PartialEq), derive(Debug))]
 pub struct SecretContext {
-    salt: [u8; KEY_LENGTH_16],
-    public_key: [u8; KEY_LENGTH_32],
+    salt: Salt,
+    public_key: X25519Key,
     /// `HMAC-SHA256(device_secret, label || public_key)`; see [`public_key_mac`].
-    public_key_mac: [u8; KEY_LENGTH_32],
+    public_key_mac: PublicKeyMac,
     encrypted_private_key: symmetric::EncryptedData,
 }
 
@@ -54,7 +62,7 @@ pub struct SecretContext {
 ///
 /// Returned unfinalized so the caller either takes the tag or verifies one in
 /// constant time. The HMAC state is zeroized on drop.
-fn public_key_mac(device_secret: &[u8], public_key: &[u8; KEY_LENGTH_32]) -> Hmac<Sha256> {
+fn public_key_mac(device_secret: &[u8], public_key: &X25519Key) -> Hmac<Sha256> {
     let mut mac =
         Hmac::<Sha256>::new_from_slice(device_secret).expect("HMAC accepts keys of any length");
     mac.update(PUBLIC_KEY_MAC_LABEL);
@@ -66,14 +74,14 @@ impl SecretContext {
     /// Generates a fresh 32-byte device secret from the OS CSPRNG, zeroized on
     /// drop. The caller keeps it in secure storage and passes it to every other
     /// method; it is generated here so all key material comes from one place.
-    pub fn generate_device_secret() -> Zeroizing<[u8; KEY_LENGTH_32]> {
+    pub fn generate_device_secret() -> Zeroizing<DeviceSecret> {
         random_bytes()
     }
 
     /// Generates a new key pair and locks it with `pin` + `device_secret`.
     pub fn new(pin: &[u8], device_secret: &[u8]) -> Self {
         // generate pin key
-        let salt = *random_bytes::<KEY_LENGTH_16>();
+        let salt: Salt = *random_bytes();
         let derived_pin_key = derive_pin_key(pin, device_secret, &salt);
 
         // generate public and private key (StaticSecret zeroizes itself on drop)
@@ -113,7 +121,7 @@ impl SecretContext {
         };
 
         // generate new pin key and salt
-        let new_salt = *random_bytes::<KEY_LENGTH_16>();
+        let new_salt: Salt = *random_bytes();
         let new_derived_pin_key = derive_pin_key(new_pin, device_secret, &new_salt);
 
         // encrypt private key
@@ -167,7 +175,7 @@ impl SecretContext {
         let encrypted_data =
             rkyv::from_bytes::<asymmetric::EncryptedData, rkyv::rancor::Error>(ciphertext).ok()?;
         let private_key = self.unlock_private_key(pin, device_secret)?;
-        let private_key: &[u8; KEY_LENGTH_32] = private_key.as_slice().try_into().ok()?;
+        let private_key: &X25519Key = private_key.as_slice().try_into().ok()?;
         asymmetric::decrypt(private_key, &encrypted_data)
     }
 }

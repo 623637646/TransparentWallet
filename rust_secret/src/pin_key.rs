@@ -1,4 +1,4 @@
-use crate::{KEY_LENGTH_16, KEY_LENGTH_32};
+use crate::symmetric::AesKey;
 use argon2::{Algorithm, Argon2, Params, Version};
 use zeroize::Zeroizing;
 
@@ -9,12 +9,15 @@ const ARGON2_M_COST_KIB: u32 = 19 * 1024;
 const ARGON2_T_COST: u32 = 2;
 const ARGON2_P_COST: u32 = 1;
 
+/// Argon2 salt.
+pub(crate) type Salt = [u8; 16];
+
 fn argon2() -> Argon2<'static> {
     let params = Params::new(
         ARGON2_M_COST_KIB,
         ARGON2_T_COST,
         ARGON2_P_COST,
-        Some(KEY_LENGTH_32),
+        Some(size_of::<AesKey>()),
     )
     .expect("argon2 params are valid");
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
@@ -25,16 +28,12 @@ fn argon2() -> Argon2<'static> {
 /// The result is deterministic for the same inputs and salt, and is zeroized
 /// on drop. Both `pin` and `device_secret` are required to reproduce the key,
 /// so a stolen database alone cannot be brute-forced offline.
-pub(crate) fn derive_pin_key(
-    pin: &[u8],
-    device_secret: &[u8],
-    salt: &[u8; KEY_LENGTH_16],
-) -> Zeroizing<[u8; KEY_LENGTH_32]> {
+pub(crate) fn derive_pin_key(pin: &[u8], device_secret: &[u8], salt: &Salt) -> Zeroizing<AesKey> {
     let mut input = Zeroizing::new(Vec::with_capacity(pin.len() + device_secret.len()));
     input.extend_from_slice(pin);
     input.extend_from_slice(device_secret);
 
-    let mut output = Zeroizing::new([0u8; KEY_LENGTH_32]);
+    let mut output = Zeroizing::new(AesKey::default());
 
     argon2()
         .hash_password_into(&input, salt, output.as_mut())
@@ -51,7 +50,7 @@ mod tests {
     fn test_derive_pin_key_consistency() {
         let pin = b"123456";
         let device_secret = b"my_secret_device_id";
-        let salt = [1u8; KEY_LENGTH_16];
+        let salt: Salt = [1u8; _];
 
         let key1 = derive_pin_key(pin, device_secret, &salt);
         let key2 = derive_pin_key(pin, device_secret, &salt);
@@ -66,14 +65,14 @@ mod tests {
         // first PINs were persisted.
         let pin = b"123456";
         let device_secret = b"my_secret_device_id";
-        let salt = [7u8; KEY_LENGTH_16];
+        let salt: Salt = [7u8; _];
 
         let pinned = derive_pin_key(pin, device_secret, &salt);
 
         let mut input = Vec::new();
         input.extend_from_slice(pin);
         input.extend_from_slice(device_secret);
-        let mut expected = [0u8; KEY_LENGTH_32];
+        let mut expected = AesKey::default();
         Argon2::default()
             .hash_password_into(&input, &salt, &mut expected)
             .unwrap();
@@ -87,8 +86,8 @@ mod tests {
         let pin2 = b"654321";
         let device_secret1 = b"secret1";
         let device_secret2 = b"secret2";
-        let salt1 = [1u8; KEY_LENGTH_16];
-        let salt2 = [2u8; KEY_LENGTH_16];
+        let salt1: Salt = [1u8; _];
+        let salt2: Salt = [2u8; _];
 
         let base_key = derive_pin_key(pin1, device_secret1, &salt1);
 

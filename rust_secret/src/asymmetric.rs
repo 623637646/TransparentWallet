@@ -1,4 +1,4 @@
-use crate::{KEY_LENGTH_32, symmetric};
+use crate::symmetric::{self, AesKey};
 use hkdf::Hkdf;
 use rkyv::{Archive, Deserialize, Serialize};
 use sha2::Sha256;
@@ -10,6 +10,9 @@ use zeroize::Zeroizing;
 /// every existing ciphertext undecryptable, so a new scheme gets a new version, not an edit.
 const DERIVATION_KEY: &[u8] = b"janus-wallet/x25519-hkdf-sha256-aes256gcm/v1";
 
+/// X25519 public or private key.
+pub(crate) type X25519Key = [u8; 32];
+
 /// ECIES-style envelope: ephemeral X25519 public key and the AES-256-GCM
 /// payload.
 ///
@@ -18,7 +21,7 @@ const DERIVATION_KEY: &[u8] = b"janus-wallet/x25519-hkdf-sha256-aes256gcm/v1";
 #[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
 #[rkyv(compare(PartialEq), derive(Debug))]
 pub(crate) struct EncryptedData {
-    public_key: [u8; KEY_LENGTH_32],
+    public_key: X25519Key,
     encrypted_data: symmetric::EncryptedData,
 }
 
@@ -29,10 +32,7 @@ pub(crate) struct EncryptedData {
 /// `None` if `other_public_key` is a low-order point: the shared secret would
 /// then be all zeros whatever the ephemeral key, and anyone could derive the
 /// AES key.
-pub(crate) fn encrypt(
-    other_public_key: &[u8; KEY_LENGTH_32],
-    plaintext: &[u8],
-) -> Option<EncryptedData> {
+pub(crate) fn encrypt(other_public_key: &X25519Key, plaintext: &[u8]) -> Option<EncryptedData> {
     let other_public_key = PublicKey::from(*other_public_key);
     // generate public and private key
     let private_key = EphemeralSecret::random();
@@ -59,7 +59,7 @@ pub(crate) fn encrypt(
 /// Reverses [`encrypt`] with the recipient's private key; `None` on failure,
 /// including an ephemeral public key that is a low-order point.
 pub(crate) fn decrypt(
-    other_private_key: &[u8; KEY_LENGTH_32],
+    other_private_key: &X25519Key,
     encrypted_data: &EncryptedData,
 ) -> Option<Vec<u8>> {
     let public_key = PublicKey::from(encrypted_data.public_key);
@@ -79,9 +79,9 @@ pub(crate) fn decrypt(
 }
 
 /// HKDF-SHA256(no salt, shared_secret) → 32-byte AES key, zeroized on drop.
-fn derive_symmetric_key(shared_secret: &[u8]) -> Zeroizing<[u8; KEY_LENGTH_32]> {
+fn derive_symmetric_key(shared_secret: &[u8]) -> Zeroizing<AesKey> {
     let hk = Hkdf::<Sha256>::new(None, shared_secret);
-    let mut key_bytes = Zeroizing::new([0u8; KEY_LENGTH_32]);
+    let mut key_bytes = Zeroizing::new(AesKey::default());
     hk.expand(DERIVATION_KEY, key_bytes.as_mut())
         .expect("32-byte HKDF output length is valid");
     key_bytes

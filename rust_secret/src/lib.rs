@@ -24,8 +24,3 @@ pub(crate) mod pin_key;
 pub(crate) mod random;
 pub mod secret_context;
 pub(crate) mod symmetric;
-
-/// Byte length of Argon2 salts.
-pub(crate) const KEY_LENGTH_16: usize = 16;
-/// Byte length of X25519 keys and AES-256 keys.
-pub(crate) const KEY_LENGTH_32: usize = 32;

@@ -1,26 +1,28 @@
-use crate::{KEY_LENGTH_32, random::random_bytes};
+use crate::random::random_bytes;
 use aes_gcm::{
     Aes256Gcm, Key, Nonce,
     aead::{Aead, KeyInit},
 };
 use rkyv::{Archive, Deserialize, Serialize};
 
-/// AES-GCM standard nonce length.
-pub(crate) const SYMMETRIC_NONCE_LENGTH: usize = 12;
+/// AES-256 key.
+pub(crate) type AesKey = [u8; 32];
+/// AES-GCM nonce (the standard 12 bytes).
+type AesNonce = [u8; 12];
 
 /// AES-256-GCM output: random nonce + ciphertext (auth tag appended).
 #[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
 #[rkyv(compare(PartialEq), derive(Debug))]
 pub(crate) struct EncryptedData {
-    nonce: [u8; SYMMETRIC_NONCE_LENGTH],
+    nonce: AesNonce,
     ciphertext: Vec<u8>,
 }
 
 /// Encrypts `plaintext` with a fresh random nonce.
-pub(crate) fn encrypt(data_key: &[u8; KEY_LENGTH_32], plaintext: &[u8]) -> EncryptedData {
+pub(crate) fn encrypt(data_key: &AesKey, plaintext: &[u8]) -> EncryptedData {
     let key: &Key<Aes256Gcm> = data_key.into();
     let cipher = Aes256Gcm::new(key);
-    let nonce_bytes = *random_bytes::<SYMMETRIC_NONCE_LENGTH>();
+    let nonce_bytes: AesNonce = *random_bytes();
     let nonce = Nonce::from(nonce_bytes);
     let ciphertext = cipher
         .encrypt(&nonce, plaintext)
@@ -32,10 +34,7 @@ pub(crate) fn encrypt(data_key: &[u8; KEY_LENGTH_32], plaintext: &[u8]) -> Encry
 }
 
 /// Decrypts and authenticates; returns `None` on a wrong key or tampered data.
-pub(crate) fn decrypt(
-    data_key: &[u8; KEY_LENGTH_32],
-    encrypted_data: &EncryptedData,
-) -> Option<Vec<u8>> {
+pub(crate) fn decrypt(data_key: &AesKey, encrypted_data: &EncryptedData) -> Option<Vec<u8>> {
     let key: &Key<Aes256Gcm> = data_key.into();
     let cipher = Aes256Gcm::new(key);
     let nonce = Nonce::from(encrypted_data.nonce);

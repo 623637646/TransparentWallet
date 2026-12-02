@@ -1,4 +1,4 @@
-use crate::{KEY_LENGTH_32, nonce::generate_nonce};
+use crate::{KEY_LENGTH_32, random::random_bytes};
 use aes_gcm::{
     Aes256Gcm, Key, Nonce,
     aead::{Aead, KeyInit},
@@ -20,7 +20,7 @@ pub(crate) struct EncryptedData {
 pub(crate) fn encrypt(data_key: &[u8; KEY_LENGTH_32], plaintext: &[u8]) -> EncryptedData {
     let key: &Key<Aes256Gcm> = data_key.into();
     let cipher = Aes256Gcm::new(key);
-    let nonce_bytes = generate_nonce();
+    let nonce_bytes = *random_bytes::<SYMMETRIC_NONCE_LENGTH>();
     let nonce = Nonce::from(nonce_bytes);
     let ciphertext = cipher
         .encrypt(&nonce, plaintext)

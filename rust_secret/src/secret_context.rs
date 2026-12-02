@@ -1,7 +1,5 @@
 use crate::{
-    KEY_LENGTH_16, KEY_LENGTH_32, asymmetric,
-    nonce::{fill_random, generate_nonce},
-    pin_key::derive_pin_key,
+    KEY_LENGTH_16, KEY_LENGTH_32, asymmetric, pin_key::derive_pin_key, random::random_bytes,
     symmetric,
 };
 use hmac::{Hmac, KeyInit, Mac};
@@ -69,15 +67,13 @@ impl SecretContext {
     /// drop. The caller keeps it in secure storage and passes it to every other
     /// method; it is generated here so all key material comes from one place.
     pub fn generate_device_secret() -> Zeroizing<[u8; KEY_LENGTH_32]> {
-        let mut device_secret = Zeroizing::new([0u8; KEY_LENGTH_32]);
-        fill_random(device_secret.as_mut());
-        device_secret
+        random_bytes()
     }
 
     /// Generates a new key pair and locks it with `pin` + `device_secret`.
     pub fn new(pin: &[u8], device_secret: &[u8]) -> Self {
         // generate pin key
-        let salt = generate_nonce();
+        let salt = *random_bytes::<KEY_LENGTH_16>();
         let derived_pin_key = derive_pin_key(pin, device_secret, &salt);
 
         // generate public and private key (StaticSecret zeroizes itself on drop)
@@ -117,7 +113,7 @@ impl SecretContext {
         };
 
         // generate new pin key and salt
-        let new_salt = generate_nonce();
+        let new_salt = *random_bytes::<KEY_LENGTH_16>();
         let new_derived_pin_key = derive_pin_key(new_pin, device_secret, &new_salt);
 
         // encrypt private key

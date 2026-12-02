@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 /// assert!(restored.verify_pin(b"123456", device_secret));
 ///
 /// // Change the PIN; ciphertexts stay valid.
-/// let secret = ctx.encrypt(b"seed phrase");
+/// let secret = ctx.encrypt(b"seed phrase").unwrap();
 /// assert!(ctx.update_pin(b"123456", b"654321", device_secret));
 /// assert_eq!(ctx.decrypt(b"654321", device_secret, &secret).unwrap(), b"seed phrase");
 /// ```
@@ -104,11 +104,14 @@ impl SecretContext {
     }
 
     /// Encrypts `plaintext` to this context's public key. No PIN needed.
-    pub fn encrypt(&self, plaintext: &[u8]) -> Vec<u8> {
-        let encrypted_data = asymmetric::encrypt(&self.public_key, plaintext);
+    ///
+    /// `None` if the public key is a low-order point; nothing is encrypted
+    /// in that case.
+    pub fn encrypt(&self, plaintext: &[u8]) -> Option<Vec<u8>> {
+        let encrypted_data = asymmetric::encrypt(&self.public_key, plaintext)?;
         let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&encrypted_data)
             .expect("serializing fixed-size arrays and byte vectors cannot fail");
-        bytes.into_vec()
+        Some(bytes.into_vec())
     }
 
     /// Decrypts output of [`encrypt`](Self::encrypt). `None` on wrong PIN,
@@ -157,7 +160,7 @@ mod tests {
         assert_eq!(public_key, restored_ctx.public_key);
 
         let plaintext = b"serialization test";
-        let ciphertext = restored_ctx.encrypt(plaintext);
+        let ciphertext = restored_ctx.encrypt(plaintext).unwrap();
         let decrypted = restored_ctx
             .decrypt(pin, device_secret, &ciphertext)
             .expect("Decryption failed");
@@ -179,7 +182,7 @@ mod tests {
         let plaintext = b"Hello, janus wallet!";
 
         // Encrypt
-        let ciphertext = ctx.encrypt(plaintext);
+        let ciphertext = ctx.encrypt(plaintext).unwrap();
 
         // Decrypt with correct credentials
         let decrypted = ctx
@@ -195,7 +198,7 @@ mod tests {
         let ctx = SecretContext::new(pin, device_secret);
 
         let plaintext = b"Hello, World!";
-        let ciphertext = ctx.encrypt(plaintext);
+        let ciphertext = ctx.encrypt(plaintext).unwrap();
 
         // Decrypt with wrong pin
         let wrong_pin = b"654321";
@@ -209,7 +212,7 @@ mod tests {
         let ctx = SecretContext::new(pin, device_secret);
 
         let plaintext = b"Hello, World!";
-        let ciphertext = ctx.encrypt(plaintext);
+        let ciphertext = ctx.encrypt(plaintext).unwrap();
 
         // Decrypt with wrong device secret
         let wrong_device_secret = b"wrong_device_secret";
@@ -223,7 +226,7 @@ mod tests {
         let ctx = SecretContext::new(pin, device_secret);
 
         let plaintext = b"Hello, World!";
-        let mut ciphertext = ctx.encrypt(plaintext);
+        let mut ciphertext = ctx.encrypt(plaintext).unwrap();
 
         // Corrupt ciphertext
         let last = ciphertext.len() - 1;
@@ -257,7 +260,7 @@ mod tests {
         let mut ctx = SecretContext::new(old_pin, device_secret);
 
         let plaintext = b"Hello, janus wallet!";
-        let ciphertext = ctx.encrypt(plaintext);
+        let ciphertext = ctx.encrypt(plaintext).unwrap();
 
         let old_salt = ctx.salt;
 

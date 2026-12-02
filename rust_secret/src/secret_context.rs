@@ -15,6 +15,10 @@ use zeroize::Zeroizing;
 /// gets a new version, not an edit.
 const PUBLIC_KEY_MAC_LABEL: &[u8] = b"janus-wallet/x25519-public-key-hmac-sha256/v1";
 
+/// Label the private key's AES-GCM associated data starts with; see [`private_key_aad`].
+/// Changing it locks out every stored context, so a new scheme gets a new version, not an edit.
+const PRIVATE_KEY_AAD_LABEL: &[u8] = b"janus-wallet/x25519-private-key-aes256gcm/v1";
+
 /// HMAC-SHA256 tag over the public key.
 type PublicKeyMac = [u8; 32];
 
@@ -70,6 +74,14 @@ fn public_key_mac(device_secret: &[u8], public_key: &X25519Key) -> Hmac<Sha256> 
     mac
 }
 
+/// AES-GCM associated data for the encrypted private key: [`PRIVATE_KEY_AAD_LABEL`] `||`
+/// `public_key`. It ties the wrapped private key to the public key stored beside it, so a
+/// wrapped key grafted in from another context (an older copy on this device, say) fails to
+/// unlock instead of unlocking a private key that does not match `public_key`.
+fn private_key_aad(public_key: &X25519Key) -> Vec<u8> {
+    [PRIVATE_KEY_AAD_LABEL, public_key.as_slice()].concat()
+}
+
 /// Copies `bytes` into a buffer aligned for any archive in this crate.
 ///
 /// rkyv validates an archive in place and rejects one that is not aligned for its
@@ -111,7 +123,11 @@ impl SecretContext {
         let public_key = PublicKey::from(&private_key);
 
         // encrypt private key
-        let encrypted_private_key = symmetric::encrypt(&derived_pin_key, private_key.as_bytes());
+        let encrypted_private_key = symmetric::encrypt(
+            &derived_pin_key,
+            private_key.as_bytes(),
+            &private_key_aad(&public_key.to_bytes()),
+        );
 
         // authenticate public key
         let public_key = public_key.to_bytes();
@@ -132,7 +148,11 @@ impl SecretContext {
     /// (or device secret) is wrong. The returned buffer is zeroized on drop.
     fn unlock_private_key(&self, pin: &[u8], device_secret: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         let derived_pin_key = derive_pin_key(pin, device_secret, &self.salt);
-        symmetric::decrypt(&derived_pin_key, &self.encrypted_private_key)
+        symmetric::decrypt(
+            &derived_pin_key,
+            &self.encrypted_private_key,
+            &private_key_aad(&self.public_key),
+        )
     }
 
     /// Re-locks the private key under `new_pin` with a fresh salt.
@@ -152,8 +172,11 @@ impl SecretContext {
         let new_derived_pin_key = derive_pin_key(new_pin, device_secret, &new_salt);
 
         // encrypt private key
-        let new_encrypted_private_key =
-            symmetric::encrypt(&new_derived_pin_key, private_key.as_slice());
+        let new_encrypted_private_key = symmetric::encrypt(
+            &new_derived_pin_key,
+            private_key.as_slice(),
+            &private_key_aad(&self.public_key),
+        );
 
         // update
         self.salt = new_salt;
@@ -497,6 +520,24 @@ mod tests {
                 .as_slice(),
             b"seed phrase"
         );
+    }
+
+    #[test]
+    fn test_secret_context_rejects_grafted_private_key() {
+        let pin = b"123456";
+        let device_secret = b"my_device_secret";
+        let mut ctx = SecretContext::new(pin, device_secret);
+
+        // Another context under the same PIN and device secret (an older copy
+        // on this device, say) has a wrapped key the PIN would unlock, but it
+        // belongs to a different public key.
+        let other = SecretContext::new(pin, device_secret);
+        ctx.salt = other.salt;
+        ctx.encrypted_private_key = other.encrypted_private_key;
+
+        assert!(!ctx.verify_pin(pin, device_secret));
+        let ciphertext = ctx.encrypt(device_secret, b"seed phrase").unwrap();
+        assert!(ctx.decrypt(pin, device_secret, &ciphertext).is_none());
     }
 
     #[test]

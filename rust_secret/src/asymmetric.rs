@@ -52,8 +52,8 @@ pub(crate) fn encrypt(other_public_key: &X25519Key, plaintext: &[u8]) -> Option<
         other_public_key.as_bytes(),
     );
 
-    // encrypt symmetric
-    let encrypted_data = symmetric::encrypt(&key_bytes, plaintext);
+    // encrypt symmetric (no AAD: the key itself is already bound to both public keys)
+    let encrypted_data = symmetric::encrypt(&key_bytes, plaintext, b"");
 
     Some(EncryptedData {
         public_key,
@@ -85,7 +85,7 @@ pub(crate) fn decrypt(
     );
 
     // decrypt
-    symmetric::decrypt(&key_bytes, &encrypted_data.encrypted_data)
+    symmetric::decrypt(&key_bytes, &encrypted_data.encrypted_data, b"")
 }
 
 /// HKDF-SHA256(no salt, shared_secret; info = [`HKDF_INFO`] || ephemeral
@@ -187,7 +187,7 @@ mod tests {
             let key_bytes = derive_symmetric_key(&[0u8; 32], &point, public_key.as_bytes());
             let forged = EncryptedData {
                 public_key: point,
-                encrypted_data: symmetric::encrypt(&key_bytes, b"forged"),
+                encrypted_data: symmetric::encrypt(&key_bytes, b"forged", b""),
             };
             assert!(decrypt(&private_key_bytes, &forged).is_none());
         }
@@ -225,7 +225,7 @@ mod tests {
         let shared_secret = private_key_src.diffie_hellman(&PublicKey::from(encrypted.public_key));
         let key_bytes =
             derive_symmetric_key(shared_secret.as_bytes(), &encrypted.public_key, &reencoded);
-        assert!(symmetric::decrypt(&key_bytes, &encrypted.encrypted_data).is_none());
+        assert!(symmetric::decrypt(&key_bytes, &encrypted.encrypted_data, b"").is_none());
         assert!(decrypt(&private_key_bytes, &encrypted).is_some());
     }
 }

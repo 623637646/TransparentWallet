@@ -2,17 +2,16 @@ use crate::{
     KEY_LENGTH_16, KEY_LENGTH_32, asymmetric, nonce::generate_nonce, pin_key::derive_pin_key,
     symmetric,
 };
-use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
 use rkyv::{Archive, Deserialize, Serialize};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
-/// HKDF `info` string for the key that authenticates the stored public key. It keeps that key
-/// apart from every other use of the device secret (such as the Argon2 input). Changing it
-/// invalidates every stored context, so a new scheme gets a new version, not an edit.
-const PUBLIC_KEY_MAC_INFO: &[u8] = b"janus-wallet/x25519-public-key-hmac-sha256/v1";
+/// Label the public-key HMAC starts with, so a tag made here can never pass for one the device
+/// secret keys for another purpose. Changing it invalidates every stored context, so a new scheme
+/// gets a new version, not an edit.
+const PUBLIC_KEY_MAC_LABEL: &[u8] = b"janus-wallet/x25519-public-key-hmac-sha256/v1";
 
 /// A PIN-protected X25519 key pair that can be persisted as bytes.
 ///
@@ -45,22 +44,20 @@ const PUBLIC_KEY_MAC_INFO: &[u8] = b"janus-wallet/x25519-public-key-hmac-sha256/
 pub struct SecretContext {
     salt: [u8; KEY_LENGTH_16],
     public_key: [u8; KEY_LENGTH_32],
-    /// `HMAC-SHA256(HKDF(device_secret), public_key)`; see [`public_key_mac`].
+    /// `HMAC-SHA256(device_secret, label || public_key)`; see [`public_key_mac`].
     public_key_mac: [u8; KEY_LENGTH_32],
     encrypted_private_key: symmetric::EncryptedData,
 }
 
-/// HMAC-SHA256 over `public_key`, keyed by a key derived from `device_secret`.
+/// HMAC-SHA256 over [`PUBLIC_KEY_MAC_LABEL`] `||` `public_key`, keyed directly
+/// by `device_secret`: it is uniformly random, so it needs no derivation step.
 ///
 /// Returned unfinalized so the caller either takes the tag or verifies one in
-/// constant time. The derived key is zeroized on drop, and so is the HMAC state.
+/// constant time. The HMAC state is zeroized on drop.
 fn public_key_mac(device_secret: &[u8], public_key: &[u8; KEY_LENGTH_32]) -> Hmac<Sha256> {
-    let mut mac_key = Zeroizing::new([0u8; KEY_LENGTH_32]);
-    Hkdf::<Sha256>::new(None, device_secret)
-        .expand(PUBLIC_KEY_MAC_INFO, mac_key.as_mut())
-        .expect("32-byte HKDF output length is valid");
     let mut mac =
-        Hmac::<Sha256>::new_from_slice(mac_key.as_ref()).expect("HMAC accepts keys of any length");
+        Hmac::<Sha256>::new_from_slice(device_secret).expect("HMAC accepts keys of any length");
+    mac.update(PUBLIC_KEY_MAC_LABEL);
     mac.update(public_key);
     mac
 }

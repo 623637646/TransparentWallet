@@ -5,10 +5,10 @@
 //! from the user's PIN and a device-bound secret.
 //!
 //! Layering (bottom → top):
-//! - [`random`] — the OS CSPRNG.
-//! - [`pin_key`] — Argon2id PIN → key derivation.
-//! - [`symmetric`] — AES-256-GCM.
-//! - [`asymmetric`] — X25519 ECDH + HKDF + AES-256-GCM (ECIES-style).
+//! - `random` — the OS CSPRNG.
+//! - `pin_key` — Argon2id PIN → key derivation.
+//! - `symmetric` — AES-256-GCM.
+//! - `asymmetric` — X25519 ECDH + HKDF + AES-256-GCM (ECIES-style).
 //! - [`secret_context`] — the persisted, PIN-protected key container.
 //!
 //! ```

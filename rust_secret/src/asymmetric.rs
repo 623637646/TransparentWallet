@@ -8,7 +8,7 @@ use zeroize::Zeroizing;
 /// HKDF `info` string binding the derived key to this scheme: product, construction and version,
 /// so a key derived here can never collide with one derived for another purpose. Changing it makes
 /// every existing ciphertext undecryptable, so a new scheme gets a new version, not an edit.
-const DERIVATION_KEY: &[u8] = b"janus-wallet/x25519-hkdf-sha256-aes256gcm/v1";
+const HKDF_INFO: &[u8] = b"janus-wallet/x25519-hkdf-sha256-aes256gcm/v1";
 
 /// X25519 public or private key.
 pub(crate) type X25519Key = [u8; 32];
@@ -18,8 +18,8 @@ pub(crate) type X25519Key = [u8; 32];
 ///
 /// There is no HKDF salt: every message has its own ephemeral key pair, so the
 /// shared secret, and with it the derived AES key, is already unique.
-#[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
-#[rkyv(compare(PartialEq), derive(Debug))]
+#[derive(Archive, Deserialize, Serialize, Debug, Clone)]
+#[rkyv(derive(Debug))]
 pub(crate) struct EncryptedData {
     public_key: X25519Key,
     encrypted_data: symmetric::EncryptedData,
@@ -83,7 +83,7 @@ pub(crate) fn decrypt(
 fn derive_symmetric_key(shared_secret: &[u8]) -> Zeroizing<AesKey> {
     let hk = Hkdf::<Sha256>::new(None, shared_secret);
     let mut key_bytes = Zeroizing::new(AesKey::default());
-    hk.expand(DERIVATION_KEY, key_bytes.as_mut())
+    hk.expand(HKDF_INFO, key_bytes.as_mut())
         .expect("32-byte HKDF output length is valid");
     key_bytes
 }

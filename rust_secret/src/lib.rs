@@ -19,6 +19,8 @@
 //! assert_eq!(ctx.decrypt(b"123456", b"device-secret", &ciphertext).unwrap().as_slice(), b"hello");
 //! ```
 
+#![forbid(unsafe_code)]
+
 pub(crate) mod asymmetric;
 pub(crate) mod pin_key;
 pub(crate) mod random;

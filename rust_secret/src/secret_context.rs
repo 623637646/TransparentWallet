@@ -47,8 +47,8 @@ type DeviceSecret = [u8; 32];
 /// assert!(ctx.update_pin(b"123456", b"654321", device_secret));
 /// assert_eq!(ctx.decrypt(b"654321", device_secret, &secret).unwrap().as_slice(), b"seed phrase");
 /// ```
-#[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
-#[rkyv(compare(PartialEq), derive(Debug))]
+#[derive(Archive, Deserialize, Serialize, Debug, Clone)]
+#[rkyv(derive(Debug))]
 pub struct SecretContext {
     salt: Salt,
     public_key: X25519Key,
@@ -74,11 +74,21 @@ impl SecretContext {
     /// Generates a fresh 32-byte device secret from the OS CSPRNG, zeroized on
     /// drop. The caller keeps it in secure storage and passes it to every other
     /// method; it is generated here so all key material comes from one place.
+    ///
+    /// # Panics
+    ///
+    /// If the OS cannot supply randomness.
+    #[must_use]
     pub fn generate_device_secret() -> Zeroizing<DeviceSecret> {
         random_bytes()
     }
 
     /// Generates a new key pair and locks it with `pin` + `device_secret`.
+    ///
+    /// # Panics
+    ///
+    /// If the OS cannot supply randomness.
+    #[must_use]
     pub fn new(pin: &[u8], device_secret: &[u8]) -> Self {
         // generate pin key
         let salt: Salt = *random_bytes();
@@ -115,6 +125,11 @@ impl SecretContext {
 
     /// Re-locks the private key under `new_pin` with a fresh salt.
     /// Returns `false` (and leaves `self` untouched) if `old_pin` is wrong.
+    ///
+    /// # Panics
+    ///
+    /// If the OS cannot supply randomness.
+    #[must_use]
     pub fn update_pin(&mut self, old_pin: &[u8], new_pin: &[u8], device_secret: &[u8]) -> bool {
         let Some(private_key) = self.unlock_private_key(old_pin, device_secret) else {
             return false;
@@ -136,11 +151,13 @@ impl SecretContext {
     }
 
     /// `true` if `pin` + `device_secret` unlock the private key.
+    #[must_use]
     pub fn verify_pin(&self, pin: &[u8], device_secret: &[u8]) -> bool {
         self.unlock_private_key(pin, device_secret).is_some()
     }
 
     /// Serializes for persistence. Contains no plaintext secrets.
+    #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(self)
             .expect("serializing fixed-size arrays and byte vectors cannot fail");
@@ -149,6 +166,7 @@ impl SecretContext {
 
     /// Inverse of [`to_bytes`](Self::to_bytes); `None` if the bytes are not a
     /// valid archive.
+    #[must_use]
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         rkyv::from_bytes::<Self, rkyv::rancor::Error>(bytes).ok()
     }
@@ -159,6 +177,11 @@ impl SecretContext {
     /// `None` when the public key fails authentication: the stored context was
     /// tampered with, or `device_secret` is not the one it was created with.
     /// Nothing is encrypted in that case.
+    ///
+    /// # Panics
+    ///
+    /// If the OS cannot supply randomness.
+    #[must_use]
     pub fn encrypt(&self, device_secret: &[u8], plaintext: &[u8]) -> Option<Vec<u8>> {
         public_key_mac(device_secret, &self.public_key)
             .verify_slice(&self.public_key_mac)
@@ -172,6 +195,7 @@ impl SecretContext {
     /// Decrypts output of [`encrypt`](Self::encrypt). `None` on wrong PIN,
     /// wrong device secret, or malformed/tampered ciphertext. The plaintext is
     /// zeroized on drop.
+    #[must_use]
     pub fn decrypt(
         &self,
         pin: &[u8],
@@ -385,7 +409,7 @@ mod tests {
         assert!(ctx.verify_pin(old_pin, device_secret));
 
         // Update PIN
-        ctx.update_pin(old_pin, new_pin, device_secret);
+        assert!(ctx.update_pin(old_pin, new_pin, device_secret));
 
         // Old PIN should fail
         assert!(!ctx.verify_pin(old_pin, device_secret));

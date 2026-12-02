@@ -12,8 +12,9 @@ pub(crate) type AesKey = [u8; 32];
 type AesNonce = [u8; 12];
 
 /// AES-256-GCM output: random nonce + ciphertext (auth tag appended).
-#[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
-#[rkyv(compare(PartialEq), derive(Debug))]
+#[derive(Archive, Deserialize, Serialize, Debug, Clone)]
+#[cfg_attr(test, derive(PartialEq))]
+#[rkyv(derive(Debug))]
 pub(crate) struct EncryptedData {
     nonce: AesNonce,
     ciphertext: Vec<u8>,

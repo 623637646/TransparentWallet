@@ -5,7 +5,7 @@ use crate::{
     symmetric,
 };
 use hmac::{Hmac, KeyInit, Mac};
-use rkyv::{Archive, Deserialize, Serialize};
+use rkyv::{Archive, Deserialize, Serialize, util::AlignedVec};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
@@ -68,6 +68,18 @@ fn public_key_mac(device_secret: &[u8], public_key: &X25519Key) -> Hmac<Sha256> 
     mac.update(PUBLIC_KEY_MAC_LABEL);
     mac.update(public_key);
     mac
+}
+
+/// Copies `bytes` into a buffer aligned for any archive in this crate.
+///
+/// rkyv validates an archive in place and rejects one that is not aligned for its
+/// types, which a slice taken at an arbitrary offset (out of a QR payload, say)
+/// need not be. Copying first makes parsing independent of where the bytes sit;
+/// they are a stored context or a ciphertext, never plaintext secrets.
+fn aligned(bytes: &[u8]) -> AlignedVec {
+    let mut aligned = AlignedVec::with_capacity(bytes.len());
+    aligned.extend_from_slice(bytes);
+    aligned
 }
 
 impl SecretContext {
@@ -168,7 +180,7 @@ impl SecretContext {
     /// valid archive.
     #[must_use]
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        rkyv::from_bytes::<Self, rkyv::rancor::Error>(bytes).ok()
+        rkyv::from_bytes::<Self, rkyv::rancor::Error>(&aligned(bytes)).ok()
     }
 
     /// Encrypts `plaintext` to this context's public key. No PIN needed, but
@@ -202,8 +214,10 @@ impl SecretContext {
         device_secret: &[u8],
         ciphertext: &[u8],
     ) -> Option<Zeroizing<Vec<u8>>> {
-        let encrypted_data =
-            rkyv::from_bytes::<asymmetric::EncryptedData, rkyv::rancor::Error>(ciphertext).ok()?;
+        let encrypted_data = rkyv::from_bytes::<asymmetric::EncryptedData, rkyv::rancor::Error>(
+            &aligned(ciphertext),
+        )
+        .ok()?;
         let private_key = self.unlock_private_key(pin, device_secret)?;
         let private_key: &X25519Key = private_key.as_slice().try_into().ok()?;
         asymmetric::decrypt(private_key, &encrypted_data)
@@ -256,6 +270,29 @@ mod tests {
     fn test_secret_context_from_bytes_invalid() {
         let invalid_bytes = b"invalid_bytes";
         assert!(SecretContext::from_bytes(invalid_bytes).is_none());
+    }
+
+    #[test]
+    fn test_secret_context_parses_unaligned_bytes() {
+        let pin = b"123456";
+        let device_secret = b"my_device_secret";
+        let ctx = SecretContext::new(pin, device_secret);
+        let ciphertext = ctx.encrypt(device_secret, b"seed phrase").unwrap();
+
+        // The same bytes at every offset modulo the archive's alignment.
+        for offset in 0..16 {
+            let mut buffer = vec![0u8; offset];
+            buffer.extend_from_slice(&ctx.to_bytes());
+            let restored = SecretContext::from_bytes(&buffer[offset..])
+                .unwrap_or_else(|| panic!("context at offset {offset} did not parse"));
+
+            let mut buffer = vec![0u8; offset];
+            buffer.extend_from_slice(&ciphertext);
+            let decrypted = restored
+                .decrypt(pin, device_secret, &buffer[offset..])
+                .unwrap_or_else(|| panic!("ciphertext at offset {offset} did not decrypt"));
+            assert_eq!(decrypted.as_slice(), b"seed phrase");
+        }
     }
 
     #[test]

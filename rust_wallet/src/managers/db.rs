@@ -75,7 +75,6 @@ pub trait Repository {
 
     /// Convenience: push `T::default()` into `target` whenever a reset happens.
     /// Managers use it to reset their `BehaviorSubject`s.
-
     fn reset_default_when_reset_notify<T>(
         &self,
         mut target: impl Observer<T, Infallible> + Send + 'static,

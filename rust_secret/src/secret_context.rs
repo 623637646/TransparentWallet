@@ -1,5 +1,7 @@
 use crate::{
-    KEY_LENGTH_16, KEY_LENGTH_32, asymmetric, nonce::generate_nonce, pin_key::derive_pin_key,
+    KEY_LENGTH_16, KEY_LENGTH_32, asymmetric,
+    nonce::{fill_random, generate_nonce},
+    pin_key::derive_pin_key,
     symmetric,
 };
 use hmac::{Hmac, KeyInit, Mac};
@@ -63,6 +65,15 @@ fn public_key_mac(device_secret: &[u8], public_key: &[u8; KEY_LENGTH_32]) -> Hma
 }
 
 impl SecretContext {
+    /// Generates a fresh 32-byte device secret from the OS CSPRNG, zeroized on
+    /// drop. The caller keeps it in secure storage and passes it to every other
+    /// method; it is generated here so all key material comes from one place.
+    pub fn generate_device_secret() -> Zeroizing<[u8; KEY_LENGTH_32]> {
+        let mut device_secret = Zeroizing::new([0u8; KEY_LENGTH_32]);
+        fill_random(device_secret.as_mut());
+        device_secret
+    }
+
     /// Generates a new key pair and locks it with `pin` + `device_secret`.
     pub fn new(pin: &[u8], device_secret: &[u8]) -> Self {
         // generate pin key
@@ -397,6 +408,23 @@ mod tests {
         ctx.public_key_mac = other.public_key_mac;
 
         assert!(ctx.encrypt(device_secret, b"seed phrase").is_none());
+    }
+
+    #[test]
+    fn test_generate_device_secret_is_random_and_usable() {
+        let device_secret1 = SecretContext::generate_device_secret();
+        let device_secret2 = SecretContext::generate_device_secret();
+        assert_ne!(device_secret1, device_secret2);
+
+        let ctx = SecretContext::new(b"123456", device_secret1.as_ref());
+        let ciphertext = ctx
+            .encrypt(device_secret1.as_ref(), b"seed phrase")
+            .unwrap();
+        assert_eq!(
+            ctx.decrypt(b"123456", device_secret1.as_ref(), &ciphertext)
+                .unwrap(),
+            b"seed phrase"
+        );
     }
 
     #[test]

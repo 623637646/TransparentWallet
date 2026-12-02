@@ -6,7 +6,6 @@ use crate::{
         secure_storage::{SecureStorage, SecureStorageError},
     },
 };
-use rand::Rng;
 use rust_secret::secret_context::SecretContext;
 use rx_rust::{
     disposable::dispose_on_drop::DisposeOnDrop,
@@ -145,9 +144,7 @@ where
             Some(device_secret) => Ok(device_secret),
             None => {
                 // generate new device secret
-                let mut device_secret = [0u8; 32];
-                rand::rng().fill_bytes(&mut device_secret);
-                let device_secret = device_secret.to_vec();
+                let device_secret = SecretContext::generate_device_secret().to_vec();
                 self.secure_storage
                     .write(
                         KEY_NAME_DEVICE_SECRET.to_owned(),

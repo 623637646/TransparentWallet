@@ -1,13 +1,21 @@
-use rand::Rng;
-
-/// Fills an `N`-byte array from the thread-local CSPRNG.
+/// Fills `dest` from the operating system's CSPRNG.
 ///
-/// Used for AES-GCM nonces (12 bytes) and Argon2 salts (16 bytes); the length is
-/// inferred from the call site.
+/// Every random byte in the crate comes from here (or, for X25519 keys, from
+/// the same OS source through `x25519-dalek`), so there is a single RNG to
+/// reason about. Panics only if the OS cannot supply randomness, in which case
+/// no key or nonce could be generated safely anyway.
+pub(crate) fn fill_random(dest: &mut [u8]) {
+    getrandom::fill(dest).expect("the OS random number generator is unavailable");
+}
+
+/// Returns an `N`-byte array from the OS CSPRNG.
+///
+/// Used for AES-GCM nonces (12 bytes) and Argon2 salts (16 bytes); the length
+/// is inferred from the call site.
 pub(crate) fn generate_nonce<const N: usize>() -> [u8; N] {
-    let mut key = [0u8; N];
-    rand::rng().fill_bytes(&mut key);
-    key
+    let mut nonce = [0u8; N];
+    fill_random(&mut nonce);
+    nonce
 }
 
 #[cfg(test)]

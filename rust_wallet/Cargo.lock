@@ -2252,9 +2252,9 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "argon2",
+ "getrandom 0.4.3",
  "hkdf",
  "hmac",
- "rand 0.10.4",
  "rkyv",
  "sha2",
  "x25519-dalek",
@@ -2271,7 +2271,6 @@ dependencies = [
  "fluent-templates",
  "futures",
  "log",
- "rand 0.10.4",
  "rust_secret",
  "rx-rust",
  "sea-orm",

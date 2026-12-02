@@ -20,7 +20,7 @@ use rx_rust::{
 };
 use std::convert::Infallible;
 use thiserror::Error;
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 /// State-machine violations (e.g. verifying before a PIN exists).
 #[derive(Error, Debug)]
@@ -135,25 +135,27 @@ where
     }
 
     /// Returns the device secret, generating and storing one on first use.
-    async fn device_secret(&self) -> Result<Vec<u8>, SecureStorageError> {
-        let device_secret = self
+    ///
+    /// Zeroized on drop, so it is wiped on every path out of the caller, early returns and
+    /// panics included. Callers keep it in a block that ends right after use.
+    async fn device_secret(&self) -> Result<Zeroizing<Vec<u8>>, SecureStorageError> {
+        if let Some(device_secret) = self
             .secure_storage
             .read(KEY_NAME_DEVICE_SECRET.to_owned())
-            .await?;
-        match device_secret {
-            Some(device_secret) => Ok(device_secret),
-            None => {
-                // generate new device secret
-                let device_secret = SecretContext::generate_device_secret().to_vec();
-                self.secure_storage
-                    .write(
-                        KEY_NAME_DEVICE_SECRET.to_owned(),
-                        Some(device_secret.clone()),
-                    )
-                    .await?;
-                Ok(device_secret)
-            }
+            .await?
+        {
+            return Ok(Zeroizing::new(device_secret));
         }
+        let device_secret = Zeroizing::new(SecretContext::generate_device_secret().to_vec());
+        // The copy handed to secure storage crosses the bridge to the host, which owns it from
+        // then on, so it cannot be zeroized here. Every copy Rust keeps is.
+        self.secure_storage
+            .write(
+                KEY_NAME_DEVICE_SECRET.to_owned(),
+                Some(device_secret.to_vec()),
+            )
+            .await?;
+        Ok(device_secret)
     }
 
     async fn remove_device_secret(&self) -> Result<(), SecureStorageError> {
@@ -219,9 +221,10 @@ where
         if self.secret_context.value().is_some() {
             return Err(PinError::CreatePinWhenHasPin.into());
         }
-        let mut device_secret = self.device_secret().await?;
-        let secret_context = SecretContext::new(pin, &device_secret);
-        device_secret.zeroize();
+        let secret_context = {
+            let device_secret = self.device_secret().await?;
+            SecretContext::new(pin, &device_secret)
+        };
 
         let mut model = pin::Model::default();
         model.secret_context_data = Some(secret_context.to_bytes());
@@ -256,13 +259,14 @@ where
         let Some(mut secret_context) = self.secret_context.value() else {
             return Err(PinError::UpdatePinWhenNoPin.into());
         };
-        let mut device_secret = self.device_secret().await?;
-        if !secret_context.update_pin(old_pin, new_pin, &device_secret) {
-            device_secret.zeroize();
+        let updated = {
+            let device_secret = self.device_secret().await?;
+            secret_context.update_pin(old_pin, new_pin, &device_secret)
+        };
+        if !updated {
             let remaining_attempts = self.handle_pin_failed().await?;
             return Ok(PinAttemptResult::Failed(remaining_attempts));
         }
-        device_secret.zeroize();
         self.reset_pin_failed_count().await?;
 
         let mut model = pin::Model::default();
@@ -278,10 +282,11 @@ where
         let Some(secret_context) = self.secret_context.value() else {
             return Err(PinError::VerifyPinWhenNoPin.into());
         };
-        let mut device_secret = self.device_secret().await?;
-        let result = secret_context.verify_pin(pin, &device_secret);
-        device_secret.zeroize();
-        if result {
+        let verified = {
+            let device_secret = self.device_secret().await?;
+            secret_context.verify_pin(pin, &device_secret)
+        };
+        if verified {
             self.reset_pin_failed_count().await?;
             Ok(PinAttemptResult::Success)
         } else {

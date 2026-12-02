@@ -45,13 +45,18 @@ pub(crate) fn encrypt(other_public_key: &X25519Key, plaintext: &[u8]) -> Option<
     }
 
     // generate symmetric key
-    let key_bytes = derive_symmetric_key(shared_secret.as_bytes());
+    let public_key = public_key.to_bytes();
+    let key_bytes = derive_symmetric_key(
+        shared_secret.as_bytes(),
+        &public_key,
+        other_public_key.as_bytes(),
+    );
 
     // encrypt symmetric
     let encrypted_data = symmetric::encrypt(&key_bytes, plaintext);
 
     Some(EncryptedData {
-        public_key: public_key.to_bytes(),
+        public_key,
         encrypted_data,
     })
 }
@@ -73,18 +78,35 @@ pub(crate) fn decrypt(
     }
 
     // generate symmetric key
-    let key_bytes = derive_symmetric_key(shared_secret.as_bytes());
+    let key_bytes = derive_symmetric_key(
+        shared_secret.as_bytes(),
+        &encrypted_data.public_key,
+        PublicKey::from(&private_key).as_bytes(),
+    );
 
     // decrypt
     symmetric::decrypt(&key_bytes, &encrypted_data.encrypted_data)
 }
 
-/// HKDF-SHA256(no salt, shared_secret) → 32-byte AES key, zeroized on drop.
-fn derive_symmetric_key(shared_secret: &[u8]) -> Zeroizing<AesKey> {
+/// HKDF-SHA256(no salt, shared_secret; info = [`HKDF_INFO`] || ephemeral
+/// public key || recipient public key) → 32-byte AES key, zeroized on drop.
+///
+/// Binding both public keys, as ECIES and HPKE do, ties the key to the exact
+/// bytes on the wire. X25519 ignores the top bit of a public key, so without
+/// this a ciphertext whose ephemeral key had that bit flipped would still
+/// decrypt: a second, different encoding of the same message.
+fn derive_symmetric_key(
+    shared_secret: &[u8],
+    ephemeral_public_key: &X25519Key,
+    recipient_public_key: &X25519Key,
+) -> Zeroizing<AesKey> {
     let hk = Hkdf::<Sha256>::new(None, shared_secret);
     let mut key_bytes = Zeroizing::new(AesKey::default());
-    hk.expand(HKDF_INFO, key_bytes.as_mut())
-        .expect("32-byte HKDF output length is valid");
+    hk.expand_multi_info(
+        &[HKDF_INFO, ephemeral_public_key, recipient_public_key],
+        key_bytes.as_mut(),
+    )
+    .expect("32-byte HKDF output length is valid");
     key_bytes
 }
 
@@ -162,7 +184,7 @@ mod tests {
         for point in LOW_ORDER_POINTS {
             // Forge an envelope sealed with the all-zero shared secret anyone
             // can derive for a low-order ephemeral key.
-            let key_bytes = derive_symmetric_key(&[0u8; 32]);
+            let key_bytes = derive_symmetric_key(&[0u8; 32], &point, public_key.as_bytes());
             let forged = EncryptedData {
                 public_key: point,
                 encrypted_data: symmetric::encrypt(&key_bytes, b"forged"),
@@ -172,6 +194,38 @@ mod tests {
 
         // A genuine envelope still decrypts.
         let encrypted = encrypt(public_key.as_bytes(), b"secure payload").unwrap();
+        assert!(decrypt(&private_key_bytes, &encrypted).is_some());
+    }
+
+    #[test]
+    fn test_asymmetric_rejects_reencoded_ephemeral_key() {
+        let private_key_src = StaticSecret::random();
+        let private_key_bytes: [u8; 32] = private_key_src.to_bytes();
+        let public_key = PublicKey::from(&private_key_src);
+
+        let mut encrypted = encrypt(public_key.as_bytes(), b"secure payload").unwrap();
+
+        // X25519 ignores the top bit, so this is the same point, and the same
+        // shared secret, under different bytes. The key is bound to the bytes,
+        // so the altered envelope must not decrypt.
+        encrypted.public_key[31] ^= 0x80;
+        assert!(decrypt(&private_key_bytes, &encrypted).is_none());
+    }
+
+    #[test]
+    fn test_asymmetric_rejects_other_recipient_key_in_kdf() {
+        let private_key_src = StaticSecret::random();
+        let private_key_bytes: [u8; 32] = private_key_src.to_bytes();
+        let public_key = PublicKey::from(&private_key_src);
+        let encrypted = encrypt(public_key.as_bytes(), b"secure payload").unwrap();
+
+        // Re-encoding the recipient's key changes the derived AES key too.
+        let mut reencoded = public_key.to_bytes();
+        reencoded[31] ^= 0x80;
+        let shared_secret = private_key_src.diffie_hellman(&PublicKey::from(encrypted.public_key));
+        let key_bytes =
+            derive_symmetric_key(shared_secret.as_bytes(), &encrypted.public_key, &reencoded);
+        assert!(symmetric::decrypt(&key_bytes, &encrypted.encrypted_data).is_none());
         assert!(decrypt(&private_key_bytes, &encrypted).is_some());
     }
 }

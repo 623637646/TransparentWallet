@@ -16,7 +16,7 @@
 //!
 //! let ctx = SecretContext::new(b"123456", b"device-secret");
 //! let ciphertext = ctx.encrypt(b"device-secret", b"hello").unwrap();
-//! assert_eq!(ctx.decrypt(b"123456", b"device-secret", &ciphertext).unwrap(), b"hello");
+//! assert_eq!(ctx.decrypt(b"123456", b"device-secret", &ciphertext).unwrap().as_slice(), b"hello");
 //! ```
 
 pub(crate) mod asymmetric;

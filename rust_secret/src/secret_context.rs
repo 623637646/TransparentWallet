@@ -45,7 +45,7 @@ type DeviceSecret = [u8; 32];
 /// // Change the PIN; ciphertexts stay valid.
 /// let secret = ctx.encrypt(device_secret, b"seed phrase").unwrap();
 /// assert!(ctx.update_pin(b"123456", b"654321", device_secret));
-/// assert_eq!(ctx.decrypt(b"654321", device_secret, &secret).unwrap(), b"seed phrase");
+/// assert_eq!(ctx.decrypt(b"654321", device_secret, &secret).unwrap().as_slice(), b"seed phrase");
 /// ```
 #[derive(Archive, Deserialize, Serialize, Debug, PartialEq, Clone)]
 #[rkyv(compare(PartialEq), derive(Debug))]
@@ -110,7 +110,7 @@ impl SecretContext {
     /// (or device secret) is wrong. The returned buffer is zeroized on drop.
     fn unlock_private_key(&self, pin: &[u8], device_secret: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         let derived_pin_key = derive_pin_key(pin, device_secret, &self.salt);
-        symmetric::decrypt(&derived_pin_key, &self.encrypted_private_key).map(Zeroizing::new)
+        symmetric::decrypt(&derived_pin_key, &self.encrypted_private_key)
     }
 
     /// Re-locks the private key under `new_pin` with a fresh salt.
@@ -170,8 +170,14 @@ impl SecretContext {
     }
 
     /// Decrypts output of [`encrypt`](Self::encrypt). `None` on wrong PIN,
-    /// wrong device secret, or malformed/tampered ciphertext.
-    pub fn decrypt(&self, pin: &[u8], device_secret: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>> {
+    /// wrong device secret, or malformed/tampered ciphertext. The plaintext is
+    /// zeroized on drop.
+    pub fn decrypt(
+        &self,
+        pin: &[u8],
+        device_secret: &[u8],
+        ciphertext: &[u8],
+    ) -> Option<Zeroizing<Vec<u8>>> {
         let encrypted_data =
             rkyv::from_bytes::<asymmetric::EncryptedData, rkyv::rancor::Error>(ciphertext).ok()?;
         let private_key = self.unlock_private_key(pin, device_secret)?;
@@ -219,7 +225,7 @@ mod tests {
         let decrypted = restored_ctx
             .decrypt(pin, device_secret, &ciphertext)
             .expect("Decryption failed");
-        assert_eq!(decrypted, plaintext);
+        assert_eq!(decrypted.as_slice(), plaintext);
     }
 
     #[test]
@@ -243,7 +249,7 @@ mod tests {
         let decrypted = ctx
             .decrypt(pin, device_secret, &ciphertext)
             .expect("Decryption failed");
-        assert_eq!(decrypted, plaintext);
+        assert_eq!(decrypted.as_slice(), plaintext);
     }
 
     #[test]
@@ -333,7 +339,7 @@ mod tests {
         let decrypted = ctx
             .decrypt(new_pin, device_secret, &ciphertext)
             .expect("Decryption failed after update_pin");
-        assert_eq!(decrypted, plaintext);
+        assert_eq!(decrypted.as_slice(), plaintext);
     }
 
     #[test]
@@ -426,7 +432,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             ctx.decrypt(b"123456", device_secret1.as_ref(), &ciphertext)
-                .unwrap(),
+                .unwrap()
+                .as_slice(),
             b"seed phrase"
         );
     }
@@ -464,7 +471,8 @@ mod tests {
         assert_eq!(
             restored
                 .decrypt(new_pin, device_secret, &ciphertext)
-                .unwrap(),
+                .unwrap()
+                .as_slice(),
             b"seed phrase"
         );
     }

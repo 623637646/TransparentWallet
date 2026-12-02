@@ -57,11 +57,12 @@ pub(crate) fn encrypt(other_public_key: &X25519Key, plaintext: &[u8]) -> Option<
 }
 
 /// Reverses [`encrypt`] with the recipient's private key; `None` on failure,
-/// including an ephemeral public key that is a low-order point.
+/// including an ephemeral public key that is a low-order point. The plaintext
+/// is zeroized on drop.
 pub(crate) fn decrypt(
     other_private_key: &X25519Key,
     encrypted_data: &EncryptedData,
-) -> Option<Vec<u8>> {
+) -> Option<Zeroizing<Vec<u8>>> {
     let public_key = PublicKey::from(encrypted_data.public_key);
 
     // generate shared secret (StaticSecret / SharedSecret zeroize themselves on drop)
@@ -102,7 +103,7 @@ mod tests {
         let encrypted = encrypt(public_key.as_bytes(), plaintext).unwrap();
 
         let decrypted = decrypt(&private_key_bytes, &encrypted).unwrap();
-        assert_eq!(decrypted, plaintext);
+        assert_eq!(decrypted.as_slice(), plaintext);
     }
 
     #[test]

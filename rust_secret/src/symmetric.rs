@@ -4,6 +4,7 @@ use aes_gcm::{
     aead::{Aead, KeyInit},
 };
 use rkyv::{Archive, Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 /// AES-256 key.
 pub(crate) type AesKey = [u8; 32];
@@ -34,13 +35,21 @@ pub(crate) fn encrypt(data_key: &AesKey, plaintext: &[u8]) -> EncryptedData {
 }
 
 /// Decrypts and authenticates; returns `None` on a wrong key or tampered data.
-pub(crate) fn decrypt(data_key: &AesKey, encrypted_data: &EncryptedData) -> Option<Vec<u8>> {
+///
+/// The plaintext is a secret wherever this is called (a private key, a seed
+/// phrase), so it comes back zeroized on drop. AES-GCM checks the tag before
+/// decrypting, so a failed call leaves no plaintext behind either.
+pub(crate) fn decrypt(
+    data_key: &AesKey,
+    encrypted_data: &EncryptedData,
+) -> Option<Zeroizing<Vec<u8>>> {
     let key: &Key<Aes256Gcm> = data_key.into();
     let cipher = Aes256Gcm::new(key);
     let nonce = Nonce::from(encrypted_data.nonce);
     cipher
         .decrypt(&nonce, encrypted_data.ciphertext.as_slice())
         .ok()
+        .map(Zeroizing::new)
 }
 
 #[cfg(test)]
@@ -56,7 +65,7 @@ mod tests {
         assert_ne!(encrypted.ciphertext, plaintext); // Basic check it's encrypted
 
         let decrypted = decrypt(&key, &encrypted).unwrap();
-        assert_eq!(decrypted, plaintext);
+        assert_eq!(decrypted.as_slice(), plaintext);
     }
 
     #[test]

@@ -2,15 +2,28 @@ use crate::{
     KEY_LENGTH_16, KEY_LENGTH_32, asymmetric, nonce::generate_nonce, pin_key::derive_pin_key,
     symmetric,
 };
+use hkdf::Hkdf;
+use hmac::{Hmac, KeyInit, Mac};
 use rkyv::{Archive, Deserialize, Serialize};
+use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
+/// HKDF `info` string for the key that authenticates the stored public key. It keeps that key
+/// apart from every other use of the device secret (such as the Argon2 input). Changing it
+/// invalidates every stored context, so a new scheme gets a new version, not an edit.
+const PUBLIC_KEY_MAC_INFO: &[u8] = b"janus-wallet/x25519-public-key-hmac-sha256/v1";
+
 /// A PIN-protected X25519 key pair that can be persisted as bytes.
 ///
-/// The public key is stored in the clear so data can be encrypted at any
-/// time; the private key is encrypted under `Argon2id(pin || device_secret)`
+/// The public key is stored in the clear so data can be encrypted without the
+/// PIN; the private key is encrypted under `Argon2id(pin || device_secret)`
 /// and is only unlocked for `verify_pin`, `update_pin` and `decrypt`.
+///
+/// The public key is authenticated with an HMAC keyed from the device secret,
+/// and [`encrypt`](Self::encrypt) checks it first. Someone who can rewrite the
+/// stored bytes but cannot read the device secret therefore cannot redirect
+/// new ciphertexts to a key of their own.
 ///
 /// ```
 /// use rust_secret::secret_context::SecretContext;
@@ -23,7 +36,7 @@ use zeroize::Zeroizing;
 /// assert!(restored.verify_pin(b"123456", device_secret));
 ///
 /// // Change the PIN; ciphertexts stay valid.
-/// let secret = ctx.encrypt(b"seed phrase").unwrap();
+/// let secret = ctx.encrypt(device_secret, b"seed phrase").unwrap();
 /// assert!(ctx.update_pin(b"123456", b"654321", device_secret));
 /// assert_eq!(ctx.decrypt(b"654321", device_secret, &secret).unwrap(), b"seed phrase");
 /// ```
@@ -32,7 +45,24 @@ use zeroize::Zeroizing;
 pub struct SecretContext {
     salt: [u8; KEY_LENGTH_16],
     public_key: [u8; KEY_LENGTH_32],
+    /// `HMAC-SHA256(HKDF(device_secret), public_key)`; see [`public_key_mac`].
+    public_key_mac: [u8; KEY_LENGTH_32],
     encrypted_private_key: symmetric::EncryptedData,
+}
+
+/// HMAC-SHA256 over `public_key`, keyed by a key derived from `device_secret`.
+///
+/// Returned unfinalized so the caller either takes the tag or verifies one in
+/// constant time. The derived key is zeroized on drop, and so is the HMAC state.
+fn public_key_mac(device_secret: &[u8], public_key: &[u8; KEY_LENGTH_32]) -> Hmac<Sha256> {
+    let mut mac_key = Zeroizing::new([0u8; KEY_LENGTH_32]);
+    Hkdf::<Sha256>::new(None, device_secret)
+        .expand(PUBLIC_KEY_MAC_INFO, mac_key.as_mut())
+        .expect("32-byte HKDF output length is valid");
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(mac_key.as_ref()).expect("HMAC accepts keys of any length");
+    mac.update(public_key);
+    mac
 }
 
 impl SecretContext {
@@ -49,9 +79,17 @@ impl SecretContext {
         // encrypt private key
         let encrypted_private_key = symmetric::encrypt(&derived_pin_key, private_key.as_bytes());
 
+        // authenticate public key
+        let public_key = public_key.to_bytes();
+        let public_key_mac = public_key_mac(device_secret, &public_key)
+            .finalize()
+            .into_bytes()
+            .into();
+
         SecretContext {
             salt,
-            public_key: public_key.to_bytes(),
+            public_key,
+            public_key_mac,
             encrypted_private_key,
         }
     }
@@ -103,11 +141,16 @@ impl SecretContext {
         rkyv::from_bytes::<Self, rkyv::rancor::Error>(bytes).ok()
     }
 
-    /// Encrypts `plaintext` to this context's public key. No PIN needed.
+    /// Encrypts `plaintext` to this context's public key. No PIN needed, but
+    /// the device secret is, to authenticate the public key first.
     ///
-    /// `None` if the public key is a low-order point; nothing is encrypted
-    /// in that case.
-    pub fn encrypt(&self, plaintext: &[u8]) -> Option<Vec<u8>> {
+    /// `None` when the public key fails authentication: the stored context was
+    /// tampered with, or `device_secret` is not the one it was created with.
+    /// Nothing is encrypted in that case.
+    pub fn encrypt(&self, device_secret: &[u8], plaintext: &[u8]) -> Option<Vec<u8>> {
+        public_key_mac(device_secret, &self.public_key)
+            .verify_slice(&self.public_key_mac)
+            .ok()?;
         let encrypted_data = asymmetric::encrypt(&self.public_key, plaintext)?;
         let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&encrypted_data)
             .expect("serializing fixed-size arrays and byte vectors cannot fail");
@@ -160,7 +203,7 @@ mod tests {
         assert_eq!(public_key, restored_ctx.public_key);
 
         let plaintext = b"serialization test";
-        let ciphertext = restored_ctx.encrypt(plaintext).unwrap();
+        let ciphertext = restored_ctx.encrypt(device_secret, plaintext).unwrap();
         let decrypted = restored_ctx
             .decrypt(pin, device_secret, &ciphertext)
             .expect("Decryption failed");
@@ -182,7 +225,7 @@ mod tests {
         let plaintext = b"Hello, janus wallet!";
 
         // Encrypt
-        let ciphertext = ctx.encrypt(plaintext).unwrap();
+        let ciphertext = ctx.encrypt(device_secret, plaintext).unwrap();
 
         // Decrypt with correct credentials
         let decrypted = ctx
@@ -198,7 +241,7 @@ mod tests {
         let ctx = SecretContext::new(pin, device_secret);
 
         let plaintext = b"Hello, World!";
-        let ciphertext = ctx.encrypt(plaintext).unwrap();
+        let ciphertext = ctx.encrypt(device_secret, plaintext).unwrap();
 
         // Decrypt with wrong pin
         let wrong_pin = b"654321";
@@ -212,7 +255,7 @@ mod tests {
         let ctx = SecretContext::new(pin, device_secret);
 
         let plaintext = b"Hello, World!";
-        let ciphertext = ctx.encrypt(plaintext).unwrap();
+        let ciphertext = ctx.encrypt(device_secret, plaintext).unwrap();
 
         // Decrypt with wrong device secret
         let wrong_device_secret = b"wrong_device_secret";
@@ -226,7 +269,7 @@ mod tests {
         let ctx = SecretContext::new(pin, device_secret);
 
         let plaintext = b"Hello, World!";
-        let mut ciphertext = ctx.encrypt(plaintext).unwrap();
+        let mut ciphertext = ctx.encrypt(device_secret, plaintext).unwrap();
 
         // Corrupt ciphertext
         let last = ciphertext.len() - 1;
@@ -260,7 +303,7 @@ mod tests {
         let mut ctx = SecretContext::new(old_pin, device_secret);
 
         let plaintext = b"Hello, janus wallet!";
-        let ciphertext = ctx.encrypt(plaintext).unwrap();
+        let ciphertext = ctx.encrypt(device_secret, plaintext).unwrap();
 
         let old_salt = ctx.salt;
 
@@ -331,5 +374,69 @@ mod tests {
 
         // New PIN should succeed
         assert!(ctx.verify_pin(new_pin, device_secret));
+    }
+
+    #[test]
+    fn test_secret_context_encrypt_rejects_swapped_public_key() {
+        let device_secret = b"my_device_secret";
+        let mut ctx = SecretContext::new(b"123456", device_secret);
+
+        // An attacker who can rewrite the stored context swaps in their own key.
+        let attacker_private_key = StaticSecret::random();
+        ctx.public_key = PublicKey::from(&attacker_private_key).to_bytes();
+
+        assert!(ctx.encrypt(device_secret, b"seed phrase").is_none());
+    }
+
+    #[test]
+    fn test_secret_context_encrypt_rejects_swapped_public_key_and_mac() {
+        let device_secret = b"my_device_secret";
+        let mut ctx = SecretContext::new(b"123456", device_secret);
+
+        // Copying a public key and tag from a context made under another
+        // device secret does not help either.
+        let other = SecretContext::new(b"123456", b"attacker_device_secret");
+        ctx.public_key = other.public_key;
+        ctx.public_key_mac = other.public_key_mac;
+
+        assert!(ctx.encrypt(device_secret, b"seed phrase").is_none());
+    }
+
+    #[test]
+    fn test_secret_context_encrypt_rejects_tampered_mac() {
+        let device_secret = b"my_device_secret";
+        let mut ctx = SecretContext::new(b"123456", device_secret);
+        ctx.public_key_mac[0] ^= 1;
+
+        assert!(ctx.encrypt(device_secret, b"seed phrase").is_none());
+    }
+
+    #[test]
+    fn test_secret_context_encrypt_rejects_wrong_device_secret() {
+        let ctx = SecretContext::new(b"123456", b"my_device_secret");
+
+        assert!(
+            ctx.encrypt(b"wrong_device_secret", b"seed phrase")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_secret_context_encrypt_after_update_pin_and_restore() {
+        let new_pin = b"654321";
+        let device_secret = b"my_device_secret";
+        let mut ctx = SecretContext::new(b"123456", device_secret);
+        assert!(ctx.update_pin(b"123456", new_pin, device_secret));
+
+        // The tag covers only the public key, which a PIN change keeps, and it
+        // survives persistence.
+        let restored = SecretContext::from_bytes(&ctx.to_bytes()).unwrap();
+        let ciphertext = restored.encrypt(device_secret, b"seed phrase").unwrap();
+        assert_eq!(
+            restored
+                .decrypt(new_pin, device_secret, &ciphertext)
+                .unwrap(),
+            b"seed phrase"
+        );
     }
 }

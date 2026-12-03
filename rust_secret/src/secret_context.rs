@@ -5,7 +5,7 @@ use crate::{
     symmetric,
 };
 use hmac::{Hmac, KeyInit, Mac};
-use rkyv::{Archive, Deserialize, Serialize, util::AlignedVec};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
@@ -51,8 +51,9 @@ type DeviceSecret = [u8; 32];
 /// assert!(ctx.update_pin(b"123456", b"654321", device_secret));
 /// assert_eq!(ctx.decrypt(b"654321", device_secret, &secret).unwrap().as_slice(), b"seed phrase");
 /// ```
-#[derive(Archive, Deserialize, Serialize, Debug, Clone)]
-#[rkyv(derive(Debug))]
+///
+/// The field order is part of the stored format; see [`StoredContext`].
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SecretContext {
     salt: Salt,
     public_key: X25519Key,
@@ -82,16 +83,41 @@ fn private_key_aad(public_key: &X25519Key) -> Vec<u8> {
     [PRIVATE_KEY_AAD_LABEL, public_key.as_slice()].concat()
 }
 
-/// Copies `bytes` into a buffer aligned for any archive in this crate.
+/// What [`SecretContext::to_bytes`] stores.
 ///
-/// rkyv validates an archive in place and rejects one that is not aligned for its
-/// types, which a slice taken at an arbitrary offset (out of a QR payload, say)
-/// need not be. Copying first makes parsing independent of where the bytes sit;
-/// they are a stored context or a ciphertext, never plaintext secrets.
-fn aligned(bytes: &[u8]) -> AlignedVec {
-    let mut aligned = AlignedVec::with_capacity(bytes.len());
-    aligned.extend_from_slice(bytes);
-    aligned
+/// postcard writes the variant index as a varint, then each field in declaration order,
+/// recursively, with no names; a `Vec` is a varint length and its items. So this enum and the
+/// field order of every type inside it *are* the stored format: add a new variant for a new
+/// format, and never reorder, retype or remove a field or variant once it has shipped.
+///
+/// `C` lets [`SecretContext::to_bytes`] encode a borrowed `&SecretContext`, which serde writes
+/// exactly as the owned value; decoding always yields the default, an owned `SecretContext`.
+#[derive(Serialize, Deserialize)]
+enum StoredContext<C = SecretContext> {
+    V1(C),
+}
+
+/// What [`SecretContext::encrypt`] returns. Only this device can decrypt it (it takes the PIN and
+/// the device secret), so callers store it locally; the same rules as [`StoredContext`] apply.
+#[derive(Serialize, Deserialize)]
+enum StoredCiphertext {
+    V1(asymmetric::EncryptedData),
+}
+
+/// Encodes `value` with postcard.
+fn encode<T: Serialize>(value: &T) -> Vec<u8> {
+    postcard::to_allocvec(value).expect("encoding byte arrays and vectors into a Vec cannot fail")
+}
+
+/// Decodes `bytes` only if they are exactly the encoding of the value they decode to.
+///
+/// postcard ignores trailing bytes and accepts overlong varints (`0x80 0x00` for 0), so many
+/// byte strings decode to the same value. Requiring the canonical encoding leaves each value one
+/// valid form, as [`asymmetric`] does for the key it derives. Nothing here is aligned, so the
+/// bytes may sit at any offset (a slice out of a larger buffer, say).
+fn decode<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    let value = postcard::from_bytes(bytes).ok()?;
+    (encode(&value) == bytes).then_some(value)
 }
 
 impl SecretContext {
@@ -194,16 +220,16 @@ impl SecretContext {
     /// Serializes for persistence. Contains no plaintext secrets.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(self)
-            .expect("serializing fixed-size arrays and byte vectors cannot fail");
-        bytes.into_vec()
+        encode(&StoredContext::V1(self))
     }
 
-    /// Inverse of [`to_bytes`](Self::to_bytes); `None` if the bytes are not a
-    /// valid archive.
+    /// Inverse of [`to_bytes`](Self::to_bytes); `None` if the bytes are not
+    /// the canonical encoding of a known format version.
     #[must_use]
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        rkyv::from_bytes::<Self, rkyv::rancor::Error>(&aligned(bytes)).ok()
+        match decode(bytes)? {
+            StoredContext::V1(ctx) => Some(ctx),
+        }
     }
 
     /// Encrypts `plaintext` to this context's public key. No PIN needed, but
@@ -222,9 +248,7 @@ impl SecretContext {
             .verify_slice(&self.public_key_mac)
             .ok()?;
         let encrypted_data = asymmetric::encrypt(&self.public_key, plaintext)?;
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&encrypted_data)
-            .expect("serializing fixed-size arrays and byte vectors cannot fail");
-        Some(bytes.into_vec())
+        Some(encode(&StoredCiphertext::V1(encrypted_data)))
     }
 
     /// Decrypts output of [`encrypt`](Self::encrypt). `None` on wrong PIN,
@@ -237,10 +261,7 @@ impl SecretContext {
         device_secret: &[u8],
         ciphertext: &[u8],
     ) -> Option<Zeroizing<Vec<u8>>> {
-        let encrypted_data = rkyv::from_bytes::<asymmetric::EncryptedData, rkyv::rancor::Error>(
-            &aligned(ciphertext),
-        )
-        .ok()?;
+        let StoredCiphertext::V1(encrypted_data) = decode(ciphertext)?;
         let private_key = self.unlock_private_key(pin, device_secret)?;
         let private_key: &X25519Key = private_key.as_slice().try_into().ok()?;
         asymmetric::decrypt(private_key, &encrypted_data)
@@ -296,13 +317,13 @@ mod tests {
     }
 
     #[test]
-    fn test_secret_context_parses_unaligned_bytes() {
+    fn test_secret_context_parses_bytes_at_any_offset() {
         let pin = b"123456";
         let device_secret = b"my_device_secret";
         let ctx = SecretContext::new(pin, device_secret);
         let ciphertext = ctx.encrypt(device_secret, b"seed phrase").unwrap();
 
-        // The same bytes at every offset modulo the archive's alignment.
+        // A slice out of a larger buffer may start anywhere.
         for offset in 0..16 {
             let mut buffer = vec![0u8; offset];
             buffer.extend_from_slice(&ctx.to_bytes());
@@ -316,6 +337,82 @@ mod tests {
                 .unwrap_or_else(|| panic!("ciphertext at offset {offset} did not decrypt"));
             assert_eq!(decrypted.as_slice(), b"seed phrase");
         }
+    }
+
+    /// Bytes written by an earlier build, one field per line. If this test fails, a stored format
+    /// has changed: existing data would no longer load. Add a new `StoredContext` or
+    /// `StoredCiphertext` version instead of editing V1.
+    const GOLDEN_CONTEXT: &str = concat!(
+        "00",                                                               // V1
+        "45bff763417fa65c7d2ab457e55c5801",                                 // salt
+        "42be8b6a14df381be6068d4ea17086f5a11c2696201d4bcbb6eb6c00d60b1162", // public_key
+        "17270d78a2d174640a0a59882d85da3bf31f889b03597b0d0772694a32d6a826", // public_key_mac
+        "1c38e4abd91a547a23ed0328",                                         // nonce
+        "30", // ciphertext length (48)
+        "06fc953af172c4305f70bffaee13e7214784c31e44f019b94669f0915b947e0a", // ciphertext
+        "66ce65160829d4fc6bf8f9d63ce29045",
+    );
+    const GOLDEN_CIPHERTEXT: &str = concat!(
+        "00",                                                               // V1
+        "f8dc4be168931f1503610d6287ab555d3efb6d1f1aa98c9c1f0aa8a925d7b42d", // ephemeral public key
+        "d0267a08dea2c734f50baaa4",                                         // nonce
+        "1b",                                                     // ciphertext length (27)
+        "5dfa2f36f19ffe0e1433d67562d2fff50631fe1a74797525f66d2f", // ciphertext
+    );
+    const GOLDEN_PIN: &[u8] = b"123456";
+    const GOLDEN_DEVICE_SECRET: &[u8] = b"golden-device-secret";
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn test_stored_format_is_stable() {
+        let context = hex(GOLDEN_CONTEXT);
+        let ctx = SecretContext::from_bytes(&context).expect("golden context did not load");
+        assert_eq!(ctx.to_bytes(), context);
+        assert!(ctx.verify_pin(GOLDEN_PIN, GOLDEN_DEVICE_SECRET));
+
+        let ciphertext = hex(GOLDEN_CIPHERTEXT);
+        let decrypted = ctx
+            .decrypt(GOLDEN_PIN, GOLDEN_DEVICE_SECRET, &ciphertext)
+            .expect("golden ciphertext did not decrypt");
+        assert_eq!(decrypted.as_slice(), b"seed phrase");
+    }
+
+    #[test]
+    fn test_secret_context_rejects_non_canonical_bytes() {
+        let context = hex(GOLDEN_CONTEXT);
+        let ciphertext = hex(GOLDEN_CIPHERTEXT);
+        let ctx = SecretContext::from_bytes(&context).unwrap();
+
+        // A trailing byte.
+        let mut trailing = context.clone();
+        trailing.push(0);
+        assert!(SecretContext::from_bytes(&trailing).is_none());
+        let mut trailing = ciphertext.clone();
+        trailing.push(0);
+        assert!(
+            ctx.decrypt(GOLDEN_PIN, GOLDEN_DEVICE_SECRET, &trailing)
+                .is_none()
+        );
+
+        // An overlong varint: version 0 written as `0x80 0x00`.
+        let overlong = [&[0x80, 0x00], &context[1..]].concat();
+        assert!(SecretContext::from_bytes(&overlong).is_none());
+        let overlong = [&[0x80, 0x00], &ciphertext[1..]].concat();
+        assert!(
+            ctx.decrypt(GOLDEN_PIN, GOLDEN_DEVICE_SECRET, &overlong)
+                .is_none()
+        );
+
+        // A version this build does not know.
+        let mut unknown = context.clone();
+        unknown[0] = 1;
+        assert!(SecretContext::from_bytes(&unknown).is_none());
     }
 
     #[test]

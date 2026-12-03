@@ -1,6 +1,6 @@
 use crate::symmetric::{self, AesKey};
 use hkdf::Hkdf;
-use rkyv::{Archive, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use x25519_dalek::{EphemeralSecret, PublicKey, StaticSecret};
 use zeroize::Zeroizing;
@@ -18,8 +18,10 @@ pub(crate) type X25519Key = [u8; 32];
 ///
 /// There is no HKDF salt: every message has its own ephemeral key pair, so the
 /// shared secret, and with it the derived AES key, is already unique.
-#[derive(Archive, Deserialize, Serialize, Debug, Clone)]
-#[rkyv(derive(Debug))]
+///
+/// The field order is part of the stored format; see
+/// `secret_context::StoredCiphertext`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub(crate) struct EncryptedData {
     public_key: X25519Key,
     encrypted_data: symmetric::EncryptedData,

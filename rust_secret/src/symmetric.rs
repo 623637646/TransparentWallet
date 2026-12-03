@@ -3,7 +3,7 @@ use aes_gcm::{
     Aes256Gcm, Key, Nonce,
     aead::{Aead, KeyInit, Payload},
 };
-use rkyv::{Archive, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// AES-256 key.
@@ -12,9 +12,11 @@ pub(crate) type AesKey = [u8; 32];
 type AesNonce = [u8; 12];
 
 /// AES-256-GCM output: random nonce + ciphertext (auth tag appended).
-#[derive(Archive, Deserialize, Serialize, Debug, Clone)]
+///
+/// The field order is part of the stored formats; see
+/// `secret_context::StoredContext`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[cfg_attr(test, derive(PartialEq))]
-#[rkyv(derive(Debug))]
 pub(crate) struct EncryptedData {
     nonce: AesNonce,
     ciphertext: Vec<u8>,

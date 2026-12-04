@@ -2,10 +2,9 @@
 
 An air-gapped crypto wallet. One install runs in exactly one mode: **Cold** (fully offline; holds the keys and signs) or **Hot** (online; reads balances, builds and broadcasts transactions). The two instances talk only through QR codes, so private keys never leave the cold device. Product overview: [README.md](README.md).
 
-## Ground rules
+## Development stage
 
-- **The app is in development.** Choose the best design every time, whatever it costs to change: rewrite schemas, APIs and stored formats freely, with no backward compatibility, migrations or deprecation paths.
-- **`flutter_secure_storage` is trusted as fully secure.** Store secrets in it directly; it needs no extra protection layered on top.
+The app is unreleased. Choose the best design every time, whatever it costs to change: rewrite schemas, APIs and stored formats freely, with no backward compatibility, migrations or deprecation paths.
 
 ## Architecture
 
